@@ -627,12 +627,14 @@ class MainActivity : ComponentActivity() {
         lifecycle.addObserver(observer); onDispose { lifecycle.removeObserver(observer) }
     }
     val linkPermissions = remember { (model.discovery.requiredPermissions() + model.network.requiredPermissions()).distinct().toTypedArray() }
+    var specialGuide by remember { mutableStateOf<SpecialAccess.Kind?>(null) }
     val linkPermissionRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { resumeTick++ }
     val otherPermissionRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { resumeTick++ }
     // Re-checked on every return to this screen, so switching Bluetooth/Wi-Fi or granting a permission updates the list.
     val setup = remember(resumeTick, carMode, externalHeadunit, aaServer) {
         val activity = context as android.app.Activity
-        PhoneReadiness.items(context, ReadinessActions(activity, { otherPermissionRequest.launch(it) }, { resumeTick++ }),
+        PhoneReadiness.items(context, ReadinessActions(activity, { otherPermissionRequest.launch(it) }, { resumeTick++ },
+            { kind -> if (SpecialAccess.restricted(context)) specialGuide = kind else SpecialAccess.openTarget(context, kind) }),
             carMode, externalHeadunit, model.discovery.hasPermissions() && model.network.hasPermissions()) {
             linkPermissionRequest.launch(linkPermissions)
         }
@@ -677,6 +679,9 @@ class MainActivity : ComponentActivity() {
                 }, onConfirm = { step -> AndroidAutoOnboarding.confirm(context, step); resumeTick++ })
             }
             if (setup.any { !it.done }) SetupCard(setup)
+            specialGuide?.let { kind -> RestrictedSettingsGuide(kind, onDismiss = { specialGuide = null; resumeTick++ },
+                onTry = { SpecialAccess.openTarget(context, kind) },
+                onAppInfo = { SpecialAccess.open(context, SpecialAccess.appInfo(context), android.content.Intent(android.provider.Settings.ACTION_SETTINGS)) }) }
             if (streaming || connecting) {
                 PrimaryAction("Desconectar", Icons.Rounded.Close, danger = true, onClick = model::stop)
             } else {
@@ -734,7 +739,7 @@ class MainActivity : ComponentActivity() {
                 Text("Modo coche: el coche muestra reloj, música con controles y la indicación de Maps o Waze. Puedes apagar la pantalla del teléfono tras conectar. " +
                     "El sonido llega por el Bluetooth del coche; si además pulsas «Preparar captura» se intenta enviar por AionLink.")
                 OutlinedButton(onClick = {
-                    context.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    if (SpecialAccess.restricted(context)) specialGuide = SpecialAccess.Kind.NOTIFICATIONS else SpecialAccess.openTarget(context, SpecialAccess.Kind.NOTIFICATIONS)
                 }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (CarInfoListener.granted(context)) "Música y navegación: acceso concedido" else "Permitir música y navegación (acceso a notificaciones)")
                 }
@@ -777,7 +782,7 @@ class MainActivity : ComponentActivity() {
             }
             Text("Captura: ${captureObservation.stage} • visibilidad: ${captureObservation.visible?.toString() ?: "desconocida"}")
             OutlinedButton(onClick = {
-                context.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (SpecialAccess.restricted(context)) specialGuide = SpecialAccess.Kind.ACCESSIBILITY else SpecialAccess.openTarget(context, SpecialAccess.Kind.ACCESSIBILITY)
             }, modifier = Modifier.fillMaxWidth()) { Text(if (TouchInjectionService.instance == null) "Táctil del coche INACTIVO: pulsa y actívalo en accesibilidad" else "Táctil del coche activo (accesibilidad)") }
             Button(onClick = { context.startActivity(Intent(context, CarLauncherActivity::class.java)) },
                 modifier = Modifier.fillMaxWidth()) { Text("Abrir lanzador y elegir mis apps") }

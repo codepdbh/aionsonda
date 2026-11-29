@@ -35,7 +35,15 @@ class BleNegotiator(context: Context) {
     private val delivery = BootstrapDelivery()
     private var timeout: Runnable? = null
     private val cccd = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb") // Bluetooth SIG CCCD
-    private companion object { const val CCCD_WAIT_MS = 4000L }
+    private companion object {
+        const val CCCD_WAIT_MS = 4000L
+        const val WRITE_WAIT_MS = 6000L
+        /** Time to read the car's code and type it into Android's pairing window. */
+        const val PAIRING_WAIT_MS = 90_000L
+    }
+    /** Listens for Android's Bluetooth pairing of the receiver while an exchange runs; null when idle. */
+    private var pairingReceiver: android.content.BroadcastReceiver? = null
+    @Volatile private var pairing = false
 
     fun start(device: BluetoothDevice, info: ClientInfo, onServer: (ServerInfo) -> Unit) {
         startInternal(device, info, onServer)
@@ -57,12 +65,20 @@ class BleNegotiator(context: Context) {
         cancel()
         val ticket = generation
         payload = info?.encode(); output = onServer
-        mutable.value = BootstrapStatus(BootstrapStage.CONNECTING, message = "Abriendo enlace BLE",
+        val bond = when (device.bondState) { BluetoothDevice.BOND_BONDED -> "vinculado"; BluetoothDevice.BOND_BONDING -> "vinculando"; else -> "sin vincular" }
+        mutable.value = BootstrapStatus(BootstrapStage.CONNECTING, message = "Abriendo enlace BLE; Bluetooth LE $bond",
             mode = when {
                 info == null -> "READ_ONLY_NO_PIN"
                 info.usesAnonymizedMetadata -> "CLIENT_INFO_PLATFORM_ANONYMIZED_EXPERIMENT"
                 else -> "NORMAL_CLIENT_INFO"
             })
+        listenForPairing(device, ticket) { onBonded ->
+            // Bonded while an operation was stalled: Android resumes it; if not, start again on the encrypted link.
+            if (onBonded) handler.postDelayed({
+                if (ticket == generation && mutable.value.stage in setOf(BootstrapStage.SUBSCRIBING, BootstrapStage.WRITING))
+                    startInternal(device, info, onServer, localSubscribeOnly)
+            }, 5000)
+        }
         fun dispatch(gatt: BluetoothGatt, block: () -> Unit) { handler.post {
             if (generation == ticket && active === gatt) try { block() }
             catch (_: SecurityException) { fail("Permisos Bluetooth revocados") }
@@ -122,8 +138,14 @@ class BleNegotiator(context: Context) {
                 if (descriptor == null || localSubscribeOnly) write(gatt) // OEM inspected client also enables local notifications only.
                 else {
                     handler.postDelayed({
-                        if (ticket == generation && mutable.value.stage == BootstrapStage.SUBSCRIBING)
-                            retryWithoutCccd(device, info, onServer, "el receptor no respondió a la suscripción en ${CCCD_WAIT_MS / 1000} s")
+                        if (ticket != generation || mutable.value.stage != BootstrapStage.SUBSCRIBING || pairing) return@postDelayed
+                        // A silent receiver may be waiting for Bluetooth pairing: ask for it first, and only if that
+                        // starts nothing fall back to the Samsung-style link without the subscription write.
+                        if (requestPairing(device)) handler.postDelayed({
+                            if (ticket == generation && mutable.value.stage == BootstrapStage.SUBSCRIBING && !pairing)
+                                retryWithoutCccd(device, info, onServer, "el receptor no respondió a la suscripción ni pidió emparejar")
+                        }, 8000)
+                        else retryWithoutCccd(device, info, onServer, "el receptor no respondió a la suscripción en ${CCCD_WAIT_MS / 1000} s")
                     }, CCCD_WAIT_MS)
                     val ok = if (Build.VERSION.SDK_INT >= 33) gatt.writeDescriptor(descriptor, enable) == BluetoothStatusCodes.SUCCESS
                     else { @Suppress("DEPRECATION")
@@ -222,6 +244,11 @@ class BleNegotiator(context: Context) {
         val type = if (tx.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0 &&
             tx.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
             else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        val ticket = generation
+        handler.postDelayed({
+            if (ticket == generation && mutable.value.stage == BootstrapStage.WRITING && !mutable.value.writeConfirmed && !pairing)
+                requestPairing(gatt.device)
+        }, WRITE_WAIT_MS)
         val ok = if (Build.VERSION.SDK_INT >= 33) gatt.writeCharacteristic(tx, bytes, type) == BluetoothStatusCodes.SUCCESS
         else { @Suppress("DEPRECATION")
             tx.writeType = type
@@ -231,6 +258,66 @@ class BleNegotiator(context: Context) {
         }
         if (!ok) fail("Android no aceptó la escritura ClientInfo")
     }
+    /**
+     * Android's own pairing of the receiver (bonding). Some receivers (seen on an AION UT) only answer GATT writes on an
+     * encrypted link and show a 6-digit code to type into Android's pairing window. Returns false if already bonded.
+     */
+    private fun requestPairing(device: BluetoothDevice): Boolean {
+        if (device.bondState == BluetoothDevice.BOND_BONDED) return false
+        if (device.bondState == BluetoothDevice.BOND_BONDING) return true
+        update(mutable.value.stage, "El coche no responde; pidiendo emparejamiento Bluetooth. Si Android muestra una ventana, escribe el código de 6 dígitos que se ve en el coche")
+        return try { device.createBond() } catch (_: SecurityException) { false }
+    }
+
+    private fun listenForPairing(device: BluetoothDevice, ticket: Int, onBonded: (Boolean) -> Unit) {
+        stopListeningForPairing()
+        pairing = device.bondState == BluetoothDevice.BOND_BONDING
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                @Suppress("DEPRECATION")
+                val target = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
+                if (target.address != device.address || ticket != generation) return
+                when (intent.action) {
+                    BluetoothDevice.ACTION_PAIRING_REQUEST -> startPairingWait()
+                    BluetoothDevice.ACTION_BOND_STATE_CHANGED -> when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)) {
+                        BluetoothDevice.BOND_BONDING -> startPairingWait()
+                        BluetoothDevice.BOND_BONDED -> {
+                            pairing = false
+                            update(mutable.value.stage, "Emparejado con el coche; continuando el intercambio")
+                            onBonded(true)
+                        }
+                        BluetoothDevice.BOND_NONE -> if (pairing) fail("Emparejamiento Bluetooth cancelado o código incorrecto. Vuelve a intentar con el código que muestra ahora el coche")
+                    }
+                }
+            }
+        }
+        val filter = android.content.IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_PAIRING_REQUEST); addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, android.content.Context.RECEIVER_EXPORTED)
+            else context.registerReceiver(receiver, filter)
+            pairingReceiver = receiver
+        } catch (_: RuntimeException) { }
+    }
+
+    /** The receiver asked for pairing: keep the link and give the owner time to type the code. */
+    private fun startPairingWait() {
+        if (pairing) return
+        pairing = true
+        update(mutable.value.stage, "El coche pide emparejar: escribe en la ventana de Android el código de 6 dígitos que muestra el coche")
+        val ticket = generation
+        timeout?.let(handler::removeCallbacks)
+        timeout = Runnable { if (ticket == generation) fail("No se completó el emparejamiento Bluetooth en ${PAIRING_WAIT_MS / 1000} s") }
+            .also { handler.postDelayed(it, PAIRING_WAIT_MS) }
+    }
+
+    private fun stopListeningForPairing() {
+        pairingReceiver?.let { try { context.unregisterReceiver(it) } catch (_: RuntimeException) { } }
+        pairingReceiver = null
+        pairing = false
+    }
+
     private fun retryWithoutCccd(device: BluetoothDevice, info: ClientInfo?, onServer: (ServerInfo) -> Unit, reason: String) {
         startInternal(device, info, onServer, localSubscribeOnly = true)
         update(BootstrapStage.CONNECTING, "Reintento como Samsung, sin escribir la suscripción: $reason")
@@ -270,6 +357,7 @@ class BleNegotiator(context: Context) {
         if (busy) update(BootstrapStage.CANCELLED, "$reason; etapa anterior=${mutable.value.stage}; modo=${mutable.value.mode}")
     }
     private fun cleanup() {
+        stopListeningForPairing()
         generation++
         timeout?.let(handler::removeCallbacks); timeout = null
         payload?.fill(0); payload = null; output = null; delivery.clear()

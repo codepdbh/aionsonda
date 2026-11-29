@@ -305,3 +305,39 @@ data class SetupItem(val title: String, val detail: String, val done: Boolean, v
         }
     }
 }
+
+/**
+ * Android 13+ blocks accessibility and notification access for apps installed from an APK until the owner allows
+ * "restricted settings" for this app. Three numbered steps, each with its own button; on many phones the menu entry
+ * only appears after trying the switch once, hence the order.
+ */
+@Composable fun RestrictedSettingsGuide(kind: SpecialAccess.Kind, onDismiss: () -> Unit, onTry: () -> Unit, onAppInfo: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+        title = { Text("Activar ${kind.title}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Como AionSonda se instaló desde un archivo APK, Android bloquea este permiso hasta que lo autorices. Se hace una sola vez:",
+                    style = MaterialTheme.typography.bodyMedium)
+                GuideStep(1, "Intenta activarlo", "Toca el interruptor de AionSonda. Si Android dice «Ajuste restringido», acepta y vuelve aquí.",
+                    "Intentar activar", onTry)
+                GuideStep(2, "Permite los ajustes restringidos", "En la información de AionSonda: ${SpecialAccess.brandHint()} Confirma con tu PIN o huella.",
+                    "Abrir información de la app", onAppInfo)
+                GuideStep(3, "Actívalo de nuevo", "Ahora el interruptor ya funciona.", "Activar", onTry)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Listo") } })
+}
+
+@Composable private fun GuideStep(number: Int, title: String, detail: String, button: String, onClick: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+            Text("$number", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FilledTonalButton(onClick = onClick) { Text(button) }
+        }
+    }
+}

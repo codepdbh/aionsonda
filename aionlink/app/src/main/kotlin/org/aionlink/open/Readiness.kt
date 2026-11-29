@@ -14,7 +14,9 @@ import android.os.PowerManager
 import android.provider.Settings
 
 /** What an action button may do: open a screen, ask for permissions, or redraw the list after a dialog. */
-class ReadinessActions(val activity: Activity, val requestPermissions: (Array<String>) -> Unit, val refresh: () -> Unit)
+class ReadinessActions(val activity: Activity, val requestPermissions: (Array<String>) -> Unit, val refresh: () -> Unit,
+                       /** Accessibility or notification access: direct switch, or the restricted-settings guide first. */
+                       val special: (SpecialAccess.Kind) -> Unit = { SpecialAccess.openTarget(activity, it) })
 
 /**
  * Checks contributed by the app that hosts AionLink (AionSonda: the built-in Android Auto receiver), registered at
@@ -68,7 +70,7 @@ object PhoneReadiness {
                 open(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$ANDROID_AUTO")))
             }))
             add(SetupItem("Acceso a notificaciones", "Para saber si el servidor de Android Auto está encendido (y mostrar música y ruta)",
-                CarInfoListener.granted(context), "Permitir", { open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }))
+                CarInfoListener.granted(context), "Permitir", { actions.special(SpecialAccess.Kind.NOTIFICATIONS) }))
             ReceiverHost.checks?.invoke(context)?.forEach { check ->
                 add(SetupItem(check.title, check.detail, check.done, check.actionLabel,
                     check.onAction?.let { act -> { act(actions) } }, check.required))
@@ -86,10 +88,10 @@ object PhoneReadiness {
                 carMode && androidAuto -> "Opcional con Android Auto. Para los otros modos: Accesibilidad → «AionSonda: táctil del coche»"
                 else -> "Accesibilidad → «AionSonda: táctil del coche», para tocar la pantalla del coche"
             }, touchRunning, if (touchEnabled) "Reactivar" else "Activar",
-            { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, required = !(carMode && androidAuto)))
+            { actions.special(SpecialAccess.Kind.ACCESSIBILITY) }, required = !(carMode && androidAuto)))
 
         if (carMode && !androidAuto) add(SetupItem("Música y navegación", "Acceso a notificaciones para mostrar la canción y la ruta en el panel",
-            CarInfoListener.granted(context), "Permitir", { open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, required = false))
+            CarInfoListener.granted(context), "Permitir", { actions.special(SpecialAccess.Kind.NOTIFICATIONS) }, required = false))
 
         if (Build.VERSION.SDK_INT >= 33) {
             val granted = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
