@@ -120,6 +120,14 @@ object OpenHeadunit {
         CarDisplayHostActivity.finishCurrent()
     }
 
+    /**
+     * Ends the receiver's Android Auto session at once (its notification, Android Auto projection and car mode go
+     * away). Used when the car session ends: every car connection starts a new session, so waiting is pointless.
+     */
+    fun stopSession(context: Context) {
+        context.sendBroadcast(Intent(ACTION_STOP_SERVICE).setComponent(ComponentName(packageName(context), RECEIVER)))
+    }
+
     fun disconnect(context: Context) {
         if (installed(context)) context.sendBroadcast(Intent(ACTION_DISCONNECT).setComponent(ComponentName(packageName(context), RECEIVER)))
     }

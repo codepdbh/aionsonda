@@ -63,6 +63,8 @@ class ProjectionSession(private val context: Context, private val savings: Phone
     @Volatile private var encoder: ScreenEncoder? = null
     @Volatile private var carDisplay: CarModeDisplay? = null
     @Volatile private var headunitBridge: HeadunitSurfaceBridge? = null
+    /** This car session used the Android Auto receiver; ending the session ends Android Auto's too. */
+    @Volatile private var usedHeadunit = false
     @Volatile private var audioCapture: AudioCapture? = null
     @Volatile private var bridgeAudio: BridgeAudio? = null
     @Volatile private var datagrams: DatagramSocket? = null
@@ -303,7 +305,7 @@ class ProjectionSession(private val context: Context, private val savings: Phone
                             car.externalInputSurface()?.let { surface ->
                                 val sound = if (audioFromBridge) startBridgeAudio(streamer) else null
                                 HeadunitSurfaceBridge(context, surface, sound) { result -> event("OpenHeadunit Lite: $result") }
-                                    .also { bridge -> headunitBridge = bridge; bridge.start() }
+                                    .also { bridge -> headunitBridge = bridge; usedHeadunit = true; bridge.start() }
                             }
                         }
                     } catch (error: Exception) { stopStream("CAR_START_${error.javaClass.simpleName}") }
@@ -398,5 +400,12 @@ class ProjectionSession(private val context: Context, private val savings: Phone
         source?.close(); source = null
         uibcKey?.fill(0); uibcKey = null
         if (reason != null && mutableRtsp.value.stage != "IDLE") event("Sesión de proyección cerrada: $reason")
+        // Car gone, car asked to disconnect or owner pressed Desconectar: close Android Auto now instead of the
+        // receiver's 60 s grace period, so no notification or Android Auto session stays behind.
+        if (reason != null && usedHeadunit) {
+            usedHeadunit = false
+            OpenHeadunit.stopSession(context)
+            event("Android Auto cerrado al terminar la sesión con el coche")
+        }
     }
 }
