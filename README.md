@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <a href="#-míralo-funcionando">Video</a> ·
   <a href="#-qué-se-busca">Qué se busca</a> ·
   <a href="#-qué-se-ha-logrado">Qué se ha logrado</a> ·
   <a href="#-cómo-funciona">Cómo funciona</a> ·
@@ -26,6 +27,16 @@
 </p>
 
 ---
+
+## 🎬 Míralo funcionando
+
+<p align="center">
+  <a href="https://youtu.be/T-HhDr9PS3w" title="Ver el video en YouTube">
+    <img src="https://img.youtube.com/vi/T-HhDr9PS3w/hqdefault.jpg" alt="Video: cómo nace AionSonda, cómo se configura y cómo funciona" width="720" />
+  </a>
+  <br />
+  <sub>▶️ <a href="https://youtu.be/T-HhDr9PS3w"><strong>Ver en YouTube</strong></a>: cómo nació el proyecto, cómo se configura y cómo funciona en el coche.</sub>
+</p>
 
 ## 🎯 Qué se busca
 
@@ -139,6 +150,8 @@ habla con el coche es interno, así que no hay segundas apps ni firmas compartid
 > Se instala junto a otras versiones (AionLink Sonda, OpenHeadunit Lite) sin reemplazarlas.
 
 ## 🚗 Primer uso
+
+> 🎬 ¿Prefieres verlo? En el [video del proyecto](https://youtu.be/T-HhDr9PS3w) se muestra la configuración completa paso a paso.
 
 1. Sigue el asistente **«Primeros pasos con Android Auto»** con el teléfono en la mano:
    1. Instala o actualiza Android Auto.
