@@ -1,6 +1,7 @@
 package com.andrerinas.openheadunit.connection.self.launchers
 
 import android.widget.Toast
+import com.andrerinas.openheadunit.connection.self.HeadunitServerStatus
 import com.andrerinas.openheadunit.connection.self.SelfLauncher
 import com.andrerinas.openheadunit.connection.self.SelfLauncherManager
 import com.andrerinas.openheadunit.connection.self.SelfLauncherServices
@@ -23,6 +24,7 @@ class SelfLauncherV17_4(
         }
 
         if (!success && !commManager.isConnected) {
+            HeadunitServerStatus.refused()
             AppLog.w("SelfMode: Headunit Server (127.0.0.1:5277) is NOT running.")
             ToastUtils.showToast(
                 services.aap,
@@ -33,6 +35,7 @@ class SelfLauncherV17_4(
             return false
         }
 
+        HeadunitServerStatus.reached()
         return true
     }
 }

@@ -13,7 +13,7 @@ import com.andrerinas.openheadunit.utils.Settings
  * to the car's 1920x960. The safety notice is not accepted here: [LiteActivity] asks the user.
  */
 object LiteDefaults {
-    val enabled: Boolean get() = BuildConfig.FLAVOR == "lite"
+    val enabled: Boolean get() = BuildConfig.FLAVOR == "lite" || BuildConfig.FLAVOR == "sonda" // AionSonda, one app with AionLink
 
     fun apply(context: Context) {
         if (!enabled) return

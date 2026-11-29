@@ -1252,6 +1252,7 @@ class AapTransport(
                     lastHandshakeFailure = HandshakeFailure.OTHER
                 }
                 if (lastHandshakeFailure == HandshakeFailure.PEER_SILENT) {
+                    com.andrerinas.openheadunit.connection.self.HeadunitServerStatus.silent()
                     AppLog.e(
                         "Handshake: the peer accepted the connection and then sent nothing at all. " +
                             "Our link is fine: every read timed out rather than failing. On the head " +

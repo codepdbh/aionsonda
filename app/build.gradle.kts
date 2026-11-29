@@ -141,6 +141,19 @@ android {
             @Suppress("DEPRECATION")
             resourceConfigurations += listOf("en", "es")
         }
+        // AionSonda (package codepdbh.aionsonda.unit): one app with AionLink (car connection, :aionlink) and the Lite receiver, bridged in-process.
+        create("sonda") {
+            dimension = "distribution"
+            applicationId = "codepdbh.aionsonda.unit"
+            manifestPlaceholders["permissionPrefix"] = "codepdbh.aionsonda.unit"
+            // Own version line; the receiver code inside is Open Headunit 4.0.0-beta2 (Lite) at the fork's commit.
+            versionCode = 1
+            versionName = "1.0.0-alpha1"
+            minSdk = 29 // AionLink's modules
+            ndk { abiFilters += "arm64-v8a" }
+            @Suppress("DEPRECATION")
+            resourceConfigurations += listOf("en", "es")
+        }
     }
 
     sourceSets {
@@ -149,10 +162,25 @@ android {
             java.srcDirs("src/github/java")
             res.srcDirs("src/github/res")
         }
+        // Sonda = Lite's receiver code and screen plus its own manifest, icon and the AionLink module.
+        getByName("sonda") {
+            java.srcDirs("src/github/java", "src/lite/java")
+            res.srcDirs("src/github/res", "src/lite/res")
+        }
     }
 
     testOptions {
         unitTests {
+            all { test ->
+                // AionSonda needs Android 10 (AionLink's modules), so Robolectric cannot run these at the SDK 23/28 they pin;
+                // the same shared code is covered by the other flavors' runs.
+                if (test.name.contains("Sonda")) test.filter {
+                    excludeTestsMatching("*.P2pPersistentGroupPurgeTest")
+                    excludeTestsMatching("*.WifiDirectCompatTest")
+                    excludeTestsMatching("*.WifiDirectManagerPurgeLifetimeTest")
+                    excludeTestsMatching("*.BluetoothDefaultAdapterTest")
+                }
+            }
             // Robolectric needs the merged resources and manifest to resolve the app themes.
             isIncludeAndroidResources = true
         }
@@ -301,6 +329,7 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.16")
 
     implementation(project(":contract"))
+    "sondaImplementation"(project(":aionlink"))
 
     // Multidex
     implementation("androidx.multidex:multidex:2.0.1")

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    AionSonda (flavor "sonda", package codepdbh.aionsonda.unit): one app with AionLink (car connection, :aionlink) and the Android Auto receiver of
+    OpenHeadunit Lite. AionLink's screen is the launcher; the Lite status screen stays reachable only from code.
+    The surface bridge is the same service, now bound inside this package, so no second app or shared key is needed.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <queries>
+        <package android:name="com.google.android.projection.gearhead" />
+    </queries>
+
+    <!-- Same app binds its own bridge service; requesting the permission keeps the declared protection consistent. -->
+    <uses-permission android:name="${permissionPrefix}.permission.AIONLINK_SURFACE" />
+
+    <!-- AionLink only needs location for Bluetooth scans up to Android 12 (maxSdkVersion 32), but Android Auto needs
+         it on every version for GPS; without this the merged manifest kept AionLink's limit and the app could not
+         ask for location on Android 13+. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:remove="android:maxSdkVersion" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:remove="android:maxSdkVersion" />
+
+    <application
+        android:label="AionSonda"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        tools:replace="android:label,android:icon,android:allowBackup">
+
+        <activity
+            android:name=".lite.LiteActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:theme="@style/AppTheme" />
+
+        <!-- Hands the receiver's readiness checks (disclaimer, permissions, head unit server) to AionLink's list. -->
+        <provider
+            android:name=".sonda.SondaReadinessProvider"
+            android:authorities="${applicationId}.sonda.readiness"
+            android:exported="false" />
+
+        <!-- Only AionLink, inside this app, binds the bridge. -->
+        <service android:name=".aap.AionLinkSurfaceService" android:exported="false" tools:replace="android:exported" />
+
+        <!-- Not a launcher, navigation app, deep-link target or home screen in this edition. -->
+        <activity android:name=".main.MainActivity" tools:node="merge" tools:ignore="IntentFilterExportedReceiver">
+            <intent-filter tools:node="removeAll" />
+            <meta-data android:name="android.app.shortcuts" tools:node="remove" />
+        </activity>
+        <activity-alias android:name=".CarLauncherAlias" tools:node="remove" />
+
+        <!-- No USB head unit connections: AionLink carries the picture to the car. -->
+        <activity android:name=".app.UsbAttachedActivity" tools:node="merge" tools:ignore="IntentFilterExportedReceiver">
+            <intent-filter tools:node="removeAll" />
+            <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" tools:node="remove" />
+        </activity>
+
+        <!-- Same as the github flavor: offline Self Mode gives Android Auto a network through it. -->
+        <service
+            android:name=".aap.DummyVpnService"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
