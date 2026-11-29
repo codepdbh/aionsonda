@@ -1,5 +1,6 @@
 package com.andrerinas.openheadunit.lite
 
+import com.andrerinas.openheadunit.decoder.audio.PlaybackFocusPolicy
 import android.content.Context
 import androidx.core.content.edit
 import com.andrerinas.openheadunit.BuildConfig
@@ -27,6 +28,11 @@ object LiteDefaults {
             putString("display-size-preset", "LARGE_11_PLUS")
             putBoolean("enable-audio-sink", true)
             putBoolean("use-aaudio-output", false)
+            // The music app plays on this same phone and Android Auto captures it; the sound reaches the car through
+            // AionLink. Taking phone audio focus when Android Auto asks for it (as a car's radio would) gives that
+            // music app a permanent loss: it plays a second and pauses until the next track. Never take it here.
+            putInt("playback-focus-mode", PlaybackFocusPolicy.Mode.NEVER.value)
+            putBoolean("static-audio-focus", false)
             putBoolean("auto-start-self-mode", false)
             putBoolean("has-completed-setup-wizard", true)
             putInt("onboarding-version", OnboardingActivity.CURRENT_ONBOARDING_VERSION)
