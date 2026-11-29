@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" role="img" aria-label="AionSonda: Android Auto en la pantalla de tu GAC AION">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1220"/>
+      <stop offset="0.55" stop-color="#14315F"/>
+      <stop offset="1" stop-color="#0E4A5C"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8AB4FF"/>
+      <stop offset="1" stop-color="#7FD8C0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.78" cy="0.45" r="0.5">
+      <stop offset="0" stop-color="#8AB4FF" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#8AB4FF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="420" rx="32" fill="url(#bg)"/>
+  <rect width="1280" height="420" rx="32" fill="url(#glow)"/>
+
+  <!-- Car display -->
+  <g transform="translate(760 92)">
+    <rect width="420" height="236" rx="22" fill="#060B14" stroke="#2A3B5C" stroke-width="3"/>
+    <rect x="18" y="18" width="384" height="200" rx="12" fill="#0F1A2E"/>
+    <rect x="34" y="34" width="190" height="168" rx="10" fill="#1C2B47"/>
+    <path d="M52 170 C 90 120, 120 150, 150 100 S 200 80, 210 60" stroke="url(#accent)" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <circle cx="210" cy="60" r="9" fill="#7FD8C0"/>
+    <rect x="240" y="34" width="146" height="78" rx="10" fill="#1C2B47"/>
+    <circle cx="268" cy="73" r="18" fill="#8AB4FF" opacity="0.85"/>
+    <rect x="296" y="60" width="76" height="9" rx="4" fill="#B7C0D2"/>
+    <rect x="296" y="78" width="52" height="7" rx="3" fill="#4A5A7A"/>
+    <rect x="240" y="124" width="146" height="78" rx="10" fill="#1C2B47"/>
+    <rect x="258" y="146" width="110" height="9" rx="4" fill="#B7C0D2"/>
+    <rect x="258" y="166" width="80" height="7" rx="3" fill="#4A5A7A"/>
+  </g>
+
+  <!-- Link from phone to car -->
+  <g fill="#8AB4FF">
+    <circle cx="676" cy="210" r="6" opacity="0.4"/>
+    <circle cx="700" cy="210" r="7" opacity="0.65"/>
+    <circle cx="726" cy="210" r="8" opacity="0.9"/>
+  </g>
+
+  <!-- Phone -->
+  <g transform="translate(560 128)">
+    <rect width="96" height="170" rx="18" fill="#060B14" stroke="#2A3B5C" stroke-width="3"/>
+    <rect x="9" y="12" width="78" height="146" rx="10" fill="#14315F"/>
+    <path d="M48 52 L66 104 L58 104 L54 92 L42 92 L38 104 L30 104 Z M45 84 L51 84 L48 72 Z" fill="url(#accent)"/>
+  </g>
+
+  <!-- Title -->
+  <text x="72" y="170" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="88" font-weight="800" fill="#FFFFFF">AionSonda</text>
+  <rect x="76" y="194" width="150" height="8" rx="4" fill="url(#accent)"/>
+  <text x="74" y="252" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="30" font-weight="600" fill="#D8E2FF">Android Auto en la pantalla</text>
+  <text x="74" y="292" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="30" font-weight="600" fill="#D8E2FF">de tu GAC AION</text>
+  <text x="74" y="346" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="20" fill="#B7C0D2">Una sola app · sin instalar nada en el coche · código abierto</text>
+</svg>
