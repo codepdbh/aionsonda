@@ -46,6 +46,15 @@ class CarInfoListener : NotificationListenerService() {
          * ejecución"; seen on a Galaxy S25 with Android Auto 18.1); stopped, there is none. Null without notification access.
          */
         val headunitServer = mutableHeadunitServer.asStateFlow()
+        /**
+         * The server notification was removed by the owner (swipe or "clear all"; dismissible since Android 14) rather
+         * than by Android Auto stopping the server: the server keeps running, so it still counts as on.
+         */
+        @Volatile private var dismissedByUser = false
+
+        /** Removal reasons that mean the owner dismissed the notification, not that Android Auto withdrew it. */
+        fun removedByUser(reason: Int) = reason == REASON_CANCEL || reason == REASON_CANCEL_ALL || reason == REASON_CLICK
+
         /** elapsedRealtime when the server notification last appeared; a stuck attempt before that is outdated. */
         @Volatile var headunitServerSince = 0L
             private set
@@ -72,8 +81,11 @@ class CarInfoListener : NotificationListenerService() {
     }
     private val sessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { refreshSessions() }
 
+    private fun prefs() = getSharedPreferences("aa-server-notification", MODE_PRIVATE)
+
     override fun onListenerConnected() {
         instance = this
+        dismissedByUser = prefs().getBoolean("dismissed_by_user", false) // survives an app restart
         try {
             getSystemService(MediaSessionManager::class.java)
                 .addOnActiveSessionsChangedListener(sessionsChanged, ComponentName(this, CarInfoListener::class.java), main)
@@ -84,9 +96,11 @@ class CarInfoListener : NotificationListenerService() {
     }
 
     private fun refreshHeadunitServer() {
-        val running = try {
+        val shown = try {
             activeNotifications?.any { isHeadunitServerNotification(it.packageName, it.notification.channelId, it.notification.flags) } ?: false
         } catch (_: SecurityException) { null }
+        if (shown == true && dismissedByUser) { dismissedByUser = false; prefs().edit().putBoolean("dismissed_by_user", false).apply() }
+        val running = if (shown == false && dismissedByUser) true else shown
         if (running == true && mutableHeadunitServer.value != true) headunitServerSince = android.os.SystemClock.elapsedRealtime()
         mutableHeadunitServer.value = running
     }
@@ -137,8 +151,20 @@ class CarInfoListener : NotificationListenerService() {
         mutableInfo.value = mutableInfo.value.copy(navTitle = title, navText = text, navIcon = icon)
     }
 
+    override fun onNotificationRemoved(notification: StatusBarNotification, rankingMap: RankingMap, reason: Int) {
+        if (notification.packageName == ANDROID_AUTO) {
+            val n = notification.notification
+            if (isHeadunitServerNotification(notification.packageName, n.channelId, n.flags)) {
+                dismissedByUser = removedByUser(reason)
+                prefs().edit().putBoolean("dismissed_by_user", dismissedByUser).apply()
+            }
+            refreshHeadunitServer(); return
+        }
+        onNotificationRemoved(notification)
+    }
+
     override fun onNotificationRemoved(notification: StatusBarNotification) {
-        if (notification.packageName == ANDROID_AUTO) { refreshHeadunitServer(); return }
+        if (notification.packageName == ANDROID_AUTO) return
         if (notification.packageName in NAVIGATION && notification.isOngoing)
             mutableInfo.value = mutableInfo.value.copy(navTitle = null, navText = null, navIcon = null)
     }

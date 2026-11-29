@@ -701,7 +701,8 @@ class MainActivity : ComponentActivity() {
                         "3. Vuelve aquí y pulsa Buscar mi coche.\n\n" +
                         "Si no ves esa opción, activa antes el modo desarrollador: toca 10 veces «Versión» en los ajustes de Android Auto.") },
                     confirmButton = { Button(onClick = { serverOffDialog = false; AndroidAutoOnboarding.openAndroidAuto(context) }) { Text("Ir a Android Auto") } },
-                    dismissButton = { TextButton(onClick = { serverOffDialog = false }) { Text("Ahora no") } })
+                    // Safety valve: the notification is only a signal; the owner can always search if it is on.
+                    dismissButton = { TextButton(onClick = { serverOffDialog = false; startSearch() }) { Text("Ya está encendido, buscar") } })
                 candidates.forEach { device ->
                     ReceiverRow(device.name, enabled = !gattBusy && device.connectable != false) {
                         if (model.network.hasPermissions()) model.prepareConnection(device.id)
