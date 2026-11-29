@@ -1,0 +1,33 @@
+package org.aionlink.bluetooth
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BleLinkFactsTest {
+    @Test fun bondMismatchCodes() {
+        listOf(5, 6, 34, 61).forEach { assertTrue(BleLinkFacts.bondMismatch(it)) }
+        listOf(0, 8, 19, 22, 133).forEach { assertFalse(BleLinkFacts.bondMismatch(it)) }
+    }
+
+    @Test fun reasonsNameTheCode() {
+        assertTrue(BleLinkFacts.disconnectReason(61).contains("0x3D"))
+        assertEquals("código 77", BleLinkFacts.disconnectReason(77))
+    }
+
+    @Test fun cacheThreshold() {
+        assertTrue(BleLinkFacts.fromCache(8))
+        assertFalse(BleLinkFacts.fromCache(120))
+    }
+
+    @Test fun deviceTypes() {
+        assertTrue(BleLinkFacts.deviceType(3).startsWith("dual"))
+        assertEquals("tipo desconocido", BleLinkFacts.deviceType(0))
+    }
+
+    @Test fun oemAdviceOnlyWhenInstalled() {
+        assertEquals("", BleLinkFacts.oemAdvice(emptyList()))
+        assertTrue(BleLinkFacts.oemAdvice(listOf("com.miui.carlink")).contains("com.miui.carlink"))
+    }
+}

@@ -1,1 +1,8 @@
-<manifest />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only to tell the owner whether a factory CarLink client on the phone may hold the car's Bluetooth link. -->
+    <queries>
+        <package android:name="com.miui.carlink" />
+        <package android:name="com.samsung.android.carlink" />
+        <package android:name="com.heytap.opluscarlink" />
+    </queries>
+</manifest>

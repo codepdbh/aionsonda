@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.aionlink.iccoa.*
@@ -44,6 +45,11 @@ class BleNegotiator(context: Context) {
     /** Listens for Android's Bluetooth pairing of the receiver while an exchange runs; null when idle. */
     private var pairingReceiver: android.content.BroadcastReceiver? = null
     @Volatile private var pairing = false
+    private val manager = context.getSystemService(BluetoothManager::class.java)
+    /** Start of the current GATT step, for timings in the diagnostic. */
+    private var stepAt = 0L
+    /** Bonded when this link was opened: a silent car then usually means the stored pairing doesn't match. */
+    private var bondedAtStart = false
 
     fun start(device: BluetoothDevice, info: ClientInfo, onServer: (ServerInfo) -> Unit) {
         startInternal(device, info, onServer)
@@ -60,13 +66,14 @@ class BleNegotiator(context: Context) {
      * [CCCD_WAIT_MS] (seen on an AION UT) or rejects it is retried once on a new link the Samsung way.
      */
     private fun startInternal(device: BluetoothDevice, info: ClientInfo?, onServer: (ServerInfo) -> Unit,
-                              localSubscribeOnly: Boolean = false) {
+                              localSubscribeOnly: Boolean = false, fresh: Boolean = false) {
         check(Looper.myLooper() == Looper.getMainLooper())
-        cancel()
+        cleanup()
         val ticket = generation
         payload = info?.encode(); output = onServer
         val bond = when (device.bondState) { BluetoothDevice.BOND_BONDED -> "vinculado"; BluetoothDevice.BOND_BONDING -> "vinculando"; else -> "sin vincular" }
-        mutable.value = BootstrapStatus(BootstrapStage.CONNECTING, message = "Abriendo enlace BLE; Bluetooth LE $bond",
+        bondedAtStart = device.bondState == BluetoothDevice.BOND_BONDED
+        mutable.value = BootstrapStatus(BootstrapStage.CONNECTING, message = "Abriendo enlace BLE; Bluetooth LE $bond; ${linkFacts(device)}",
             mode = when {
                 info == null -> "READ_ONLY_NO_PIN"
                 info.usesAnonymizedMetadata -> "CLIENT_INFO_PLATFORM_ANONYMIZED_EXPERIMENT"
@@ -87,21 +94,31 @@ class BleNegotiator(context: Context) {
         } }
         val callback = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) = dispatch(gatt) {
-                if (status != BluetoothGatt.GATT_SUCCESS) fail("Error de enlace GATT ($status); estado Android=$newState; etapa=${mutable.value.stage}; escritura confirmada=${mutable.value.writeConfirmed}; no determina causa ni rechazo de PIN")
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    val stalled = bondedAtStart && mutable.value.stage in setOf(BootstrapStage.SUBSCRIBING, BootstrapStage.WRITING)
+                    val advice = if (BleLinkFacts.bondMismatch(status) || stalled)
+                        ". ${BleLinkFacts.FORGET_CAR_ADVICE}${BleLinkFacts.oemAdvice(oemInstalled())}" else ""
+                    fail("Enlace BLE cerrado tras ${elapsed()} ms en ${mutable.value.stage}: ${BleLinkFacts.disconnectReason(status)}; estado Android=$newState; escritura confirmada=${mutable.value.writeConfirmed}$advice")
+                }
                 else if (newState == BluetoothProfile.STATE_CONNECTED && mutable.value.stage == BootstrapStage.CONNECTING) {
+                    stepAt = SystemClock.elapsedRealtime()
                     update(BootstrapStage.MTU, "Negociando tamaño GATT")
-                    if (!gatt.requestMtu(512)) discover(gatt)
+                    if (!gatt.requestMtu(512)) discover(gatt, fresh)
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) fail("El receptor cerró BLE durante el intercambio")
             }
             override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) = dispatch(gatt) {
                 if (mutable.value.stage == BootstrapStage.MTU) {
                     if (status == BluetoothGatt.GATT_SUCCESS) mutable.value = mutable.value.copy(mtu = mtu)
-                    discover(gatt)
+                    update(BootstrapStage.MTU, "MTU $mtu en ${elapsed()} ms (estado $status)")
+                    discover(gatt, fresh)
                 }
             }
             override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) = dispatch(gatt) {
                 if (mutable.value.stage != BootstrapStage.SERVICES) return@dispatch
                 if (status != BluetoothGatt.GATT_SUCCESS) { fail("Descubrimiento GATT falló ($status)"); return@dispatch }
+                val took = elapsed()
+                val source = if (BleLinkFacts.fromCache(took)) "copia guardada de Android" else "leídos del coche"
+                update(BootstrapStage.SERVICES, "Servicios en $took ms ($source); ${gatt.services.size} servicios")
                 // Samsung (BluetoothLeService p0/s0) looks the characteristics up in every discovered service.
                 client = findCharacteristic(gatt, AdvertisementEvidence.CLIENT_INFO)
                 server = findCharacteristic(gatt, AdvertisementEvidence.SERVER_INFO)
@@ -223,8 +240,13 @@ class BleNegotiator(context: Context) {
                 }
             }
         }
-        timeout = Runnable { if (ticket == generation) fail("Intercambio BLE agotó 30 segundos; no prueba rechazo de autenticación") }
-            .also { handler.postDelayed(it, 30000) }
+        // The last try waits past Bluetooth's own 30 s request timeout, so the car's real disconnect reason is recorded.
+        val limit = if (localSubscribeOnly) 42_000L else 30_000L
+        timeout = Runnable {
+            if (ticket != generation) return@Runnable
+            val advice = if (bondedAtStart) ". El coche nunca respondió en un enlace vinculado. ${BleLinkFacts.FORGET_CAR_ADVICE}" else ""
+            fail("Intercambio BLE agotó ${limit / 1000} segundos en ${mutable.value.stage}; no prueba rechazo de autenticación$advice${BleLinkFacts.oemAdvice(oemInstalled())}")
+        }.also { handler.postDelayed(it, limit) }
         try {
             active = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
             if (active == null) fail("Android no creó el enlace BLE")
@@ -232,9 +254,33 @@ class BleNegotiator(context: Context) {
         catch (_: IllegalArgumentException) { fail("Dispositivo BLE no válido") }
         catch (_: IllegalStateException) { fail("Bluetooth no disponible") }
     }
-    private fun discover(gatt: BluetoothGatt) {
-        update(BootstrapStage.SERVICES, "Buscando características UnionShare")
+    private fun discover(gatt: BluetoothGatt, fresh: Boolean) {
+        // On a retry, drop Android's saved copy of the car's GATT table so it is read from the car again: that also
+        // shows whether the car answers requests at all. refresh() is not public API; skipped quietly if unavailable.
+        val refreshed = fresh && try { gatt.javaClass.getMethod("refresh").invoke(gatt) == true } catch (_: Exception) { false }
+        stepAt = SystemClock.elapsedRealtime()
+        val note = when { !fresh -> ""; refreshed -> "; copia guardada borrada"; else -> "; no se pudo borrar la copia guardada" }
+        update(BootstrapStage.SERVICES, "Buscando características UnionShare$note")
         if (!gatt.discoverServices()) fail("No se inició descubrimiento GATT")
+    }
+
+    private fun elapsed() = SystemClock.elapsedRealtime() - stepAt
+
+    /** True while any app or the system still holds a BLE link to the car. */
+    private fun linkOpen(device: BluetoothDevice) = try {
+        manager?.getConnectionState(device, BluetoothProfile.GATT) == BluetoothProfile.STATE_CONNECTED
+    } catch (_: RuntimeException) { false }
+
+    private fun oemInstalled() = BleLinkFacts.OEM_CARLINK.filter {
+        try { context.packageManager.getPackageInfo(it, 0); true } catch (_: Exception) { false }
+    }
+
+    /** Facts for the diagnostic only: device type, a link already open by someone else, factory CarLink clients. */
+    private fun linkFacts(device: BluetoothDevice): String {
+        val type = try { BleLinkFacts.deviceType(device.type) } catch (_: SecurityException) { "tipo desconocido" }
+        val open = if (linkOpen(device)) "; ya había un enlace BLE abierto con el coche (otra app o el sistema)" else ""
+        val oem = oemInstalled().let { if (it.isEmpty()) "" else "; cliente CarLink de fábrica instalado: ${it.joinToString()}" }
+        return "dispositivo $type$open$oem"
     }
     private fun write(gatt: BluetoothGatt) {
         val tx = client ?: return fail("ClientInfo no disponible")
@@ -319,8 +365,23 @@ class BleNegotiator(context: Context) {
     }
 
     private fun retryWithoutCccd(device: BluetoothDevice, info: ClientInfo?, onServer: (ServerInfo) -> Unit, reason: String) {
-        startInternal(device, info, onServer, localSubscribeOnly = true)
-        update(BootstrapStage.CONNECTING, "Reintento como Samsung, sin escribir la suscripción: $reason")
+        // Seen on an AION UT: the retry reconnected in 70 ms on the same Bluetooth link, where the car's unanswered
+        // request still blocked everything. Close ours, wait until the link is really down, then start clean.
+        cleanup()
+        val ticket = generation
+        val started = SystemClock.elapsedRealtime()
+        update(BootstrapStage.CONNECTING, "Reintento como Samsung, sin escribir la suscripción ($reason); esperando a que se cierre el enlace anterior")
+        lateinit var check: Runnable
+        check = Runnable {
+            if (ticket != generation) return@Runnable
+            val waited = SystemClock.elapsedRealtime() - started
+            if (linkOpen(device) && waited < 8000) { handler.postDelayed(check, 250); return@Runnable }
+            val note = if (linkOpen(device)) "el enlace anterior sigue abierto tras 8 s (otra app o el sistema lo mantiene)"
+                else "enlace anterior cerrado en $waited ms"
+            startInternal(device, info, onServer, localSubscribeOnly = true, fresh = true)
+            update(BootstrapStage.CONNECTING, "Reintento como Samsung, sin escribir la suscripción: $reason; $note")
+        }
+        handler.postDelayed(check, 300)
     }
 
     private fun findCharacteristic(gatt: BluetoothGatt, uuid: String): BluetoothGattCharacteristic? {
