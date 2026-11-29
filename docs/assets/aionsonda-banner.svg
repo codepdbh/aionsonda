@@ -52,5 +52,6 @@
   <rect x="76" y="194" width="150" height="8" rx="4" fill="url(#accent)"/>
   <text x="74" y="252" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="30" font-weight="600" fill="#D8E2FF">Android Auto en la pantalla</text>
   <text x="74" y="292" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="30" font-weight="600" fill="#D8E2FF">de tu GAC AION</text>
-  <text x="74" y="346" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="20" fill="#B7C0D2">Una sola app · sin instalar nada en el coche · código abierto</text>
+  <text x="74" y="332" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="22" font-style="italic" fill="#8AB4FF">Android Auto on your GAC AION's screen</text>
+  <text x="74" y="374" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="18" fill="#B7C0D2">Una sola app · One app · Código abierto · Open source</text>
 </svg>
