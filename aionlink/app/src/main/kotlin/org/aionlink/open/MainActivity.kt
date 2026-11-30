@@ -661,7 +661,8 @@ class MainActivity : ComponentActivity() {
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var serverOffDialog by remember { mutableStateOf(false) }
     val appName = remember { context.applicationInfo.loadLabel(context.packageManager).toString() }
-    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty().substringBefore("-") }
+    // Full version (with -alpha3 etc.) so the owner can tell which build is installed at a glance.
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -851,7 +852,7 @@ class MainActivity : ComponentActivity() {
                     if (device.transport == "BLE") OutlinedButton(onClick = { pendingPeer = device.id }, enabled = !gattBusy && device.connectable != false) { Text("Comprobar servicios BLE") }
                 } }
             }
-            OutlinedButton(enabled = !operationBusy, onClick = { if (model.captureExport()) export.launch("aionlink-diagnostics.txt") }) { Text("Guardar diagn\u00f3stico") }
+            OutlinedButton(enabled = !operationBusy, onClick = { if (model.captureExport()) export.launch(diagnosticFileName(context)) }) { Text("Guardar diagn\u00f3stico") }
             Text("Conexión por cable", style = MaterialTheme.typography.titleLarge)
             Text("USB: ${cable.stage} • Accesorios AOA: ${cable.accessories.size}")
             Text("Alimentación reportada USB: ${cable.usbPower} • Dispositivos modo host: ${cable.hostDevices}")
@@ -880,9 +881,19 @@ class MainActivity : ComponentActivity() {
             Text("Perfil de investigación: ${VehicleProfiles.aionI60.brand} ${VehicleProfiles.aionI60.model} — NOT YET VERIFIED")
             Text("Diagnóstico", style = MaterialTheme.typography.titleLarge)
             Text("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nPermisos concedidos: ${model.discovery.hasPermissions()}\nTransporte: descubrimiento Classic/BLE; sin canal de sesión")
-            OutlinedButton(enabled = !operationBusy, onClick = { if (model.captureExport()) export.launch("aionlink-diagnostics.txt") }) { Text("Exportar diagnóstico anonimizado") }
+            OutlinedButton(enabled = !operationBusy, onClick = { if (model.captureExport()) export.launch(diagnosticFileName(context)) }) { Text("Exportar diagnóstico anonimizado") }
             events.takeLast(20).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
     }
+}
+
+/** e.g. aionsonda-diagnostico-1.0.0-alpha3-20261130-0405.txt: the installed version and local time, set automatically. */
+internal fun diagnosticFileName(context: android.content.Context): String {
+    val app = context.applicationInfo.loadLabel(context.packageManager).toString()
+        .lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "aionlink" }
+    val version = try { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() } catch (_: Exception) { "" }
+        .replace(Regex("[^A-Za-z0-9._-]+"), "-").ifEmpty { "sin-version" }
+    val time = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+    return "$app-diagnostico-$version-$time.txt"
 }
