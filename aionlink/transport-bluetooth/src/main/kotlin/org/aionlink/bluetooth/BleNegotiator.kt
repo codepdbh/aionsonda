@@ -51,9 +51,18 @@ class BleNegotiator(context: Context) {
     /** Bonded when this link was opened: a silent car then usually means the stored pairing doesn't match. */
     private var bondedAtStart = false
 
+    /** The car accepted Android's pairing during this attempt: forgetting it again would only loop. */
+    private var pairedThisRun = false
+
     fun start(device: BluetoothDevice, info: ClientInfo, onServer: (ServerInfo) -> Unit) {
+        pairedThisRun = false
         startInternal(device, info, onServer)
     }
+
+    /** What to tell the owner when a bonded car stays silent. */
+    private fun bondedAdvice(): String = if (pairedThisRun)
+        ". El coche aceptó el emparejamiento pero no respondió después; no hace falta olvidarlo otra vez. Exporta este diagnóstico"
+        else ". ${BleLinkFacts.FORGET_CAR_ADVICE}"
     /** A public read of the characteristic observed as READ, without an invented ClientInfo MAC.
      * The receiver may return empty/not-ready. This does not perform or bypass authentication.
      */
@@ -80,11 +89,12 @@ class BleNegotiator(context: Context) {
                 else -> "NORMAL_CLIENT_INFO"
             })
         listenForPairing(device, ticket) { onBonded ->
-            // Bonded while an operation was stalled: Android resumes it; if not, start again on the encrypted link.
+            // Bonded while an operation was stalled: give Android 3 s to resume it on the encrypted link. Seen on an
+            // AION UT: it does not, and restarting on that same link stalls again, so start on a brand-new one.
             if (onBonded) handler.postDelayed({
                 if (ticket == generation && mutable.value.stage in setOf(BootstrapStage.SUBSCRIBING, BootstrapStage.WRITING))
-                    startInternal(device, info, onServer, localSubscribeOnly)
-            }, 5000)
+                    restartFresh(device, info, onServer, localSubscribeOnly, "Emparejado; reconectando en un enlace nuevo y cifrado")
+            }, 3000)
         }
         fun dispatch(gatt: BluetoothGatt, block: () -> Unit) { handler.post {
             if (generation == ticket && active === gatt) try { block() }
@@ -97,7 +107,7 @@ class BleNegotiator(context: Context) {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     val stalled = bondedAtStart && mutable.value.stage in setOf(BootstrapStage.SUBSCRIBING, BootstrapStage.WRITING)
                     val advice = if (BleLinkFacts.bondMismatch(status) || stalled)
-                        ". ${BleLinkFacts.FORGET_CAR_ADVICE}${BleLinkFacts.oemAdvice(oemInstalled())}" else ""
+                        "${bondedAdvice()}${BleLinkFacts.oemAdvice(oemInstalled())}" else ""
                     fail("Enlace BLE cerrado tras ${elapsed()} ms en ${mutable.value.stage}: ${BleLinkFacts.disconnectReason(status)}; estado Android=$newState; escritura confirmada=${mutable.value.writeConfirmed}$advice")
                 }
                 else if (newState == BluetoothProfile.STATE_CONNECTED && mutable.value.stage == BootstrapStage.CONNECTING) {
@@ -244,7 +254,7 @@ class BleNegotiator(context: Context) {
         val limit = if (localSubscribeOnly) 42_000L else 30_000L
         timeout = Runnable {
             if (ticket != generation) return@Runnable
-            val advice = if (bondedAtStart) ". El coche nunca respondió en un enlace vinculado. ${BleLinkFacts.FORGET_CAR_ADVICE}" else ""
+            val advice = if (bondedAtStart) ". El coche nunca respondió en un enlace vinculado${bondedAdvice()}" else ""
             fail("Intercambio BLE agotó ${limit / 1000} segundos en ${mutable.value.stage}; no prueba rechazo de autenticación$advice${BleLinkFacts.oemAdvice(oemInstalled())}")
         }.also { handler.postDelayed(it, limit) }
         try {
@@ -329,6 +339,7 @@ class BleNegotiator(context: Context) {
                         BluetoothDevice.BOND_BONDING -> startPairingWait()
                         BluetoothDevice.BOND_BONDED -> {
                             pairing = false
+                            pairedThisRun = true
                             update(mutable.value.stage, "Emparejado con el coche; continuando el intercambio")
                             onBonded(true)
                         }
@@ -364,13 +375,20 @@ class BleNegotiator(context: Context) {
         pairing = false
     }
 
-    private fun retryWithoutCccd(device: BluetoothDevice, info: ClientInfo?, onServer: (ServerInfo) -> Unit, reason: String) {
-        // Seen on an AION UT: the retry reconnected in 70 ms on the same Bluetooth link, where the car's unanswered
-        // request still blocked everything. Close ours, wait until the link is really down, then start clean.
+    private fun retryWithoutCccd(device: BluetoothDevice, info: ClientInfo?, onServer: (ServerInfo) -> Unit, reason: String) =
+        restartFresh(device, info, onServer, localSubscribeOnly = true, "Reintento como Samsung, sin escribir la suscripción: $reason")
+
+    /**
+     * Seen on an AION UT: a retry reconnected in 70 ms on the same Bluetooth link, where the car's unanswered request
+     * still blocked everything (also right after pairing). Close ours, wait until the link is really down, then start
+     * clean with the car's GATT table read again.
+     */
+    private fun restartFresh(device: BluetoothDevice, info: ClientInfo?, onServer: (ServerInfo) -> Unit,
+                             localSubscribeOnly: Boolean, label: String) {
         cleanup()
         val ticket = generation
         val started = SystemClock.elapsedRealtime()
-        update(BootstrapStage.CONNECTING, "Reintento como Samsung, sin escribir la suscripción ($reason); esperando a que se cierre el enlace anterior")
+        update(BootstrapStage.CONNECTING, "$label; esperando a que se cierre el enlace anterior")
         lateinit var check: Runnable
         check = Runnable {
             if (ticket != generation) return@Runnable
@@ -378,8 +396,8 @@ class BleNegotiator(context: Context) {
             if (linkOpen(device) && waited < 8000) { handler.postDelayed(check, 250); return@Runnable }
             val note = if (linkOpen(device)) "el enlace anterior sigue abierto tras 8 s (otra app o el sistema lo mantiene)"
                 else "enlace anterior cerrado en $waited ms"
-            startInternal(device, info, onServer, localSubscribeOnly = true, fresh = true)
-            update(BootstrapStage.CONNECTING, "Reintento como Samsung, sin escribir la suscripción: $reason; $note")
+            startInternal(device, info, onServer, localSubscribeOnly, fresh = true)
+            update(BootstrapStage.CONNECTING, "$label; $note")
         }
         handler.postDelayed(check, 300)
     }
