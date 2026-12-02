@@ -50,6 +50,8 @@ class BleNegotiator(context: Context) {
     private var stepAt = 0L
     /** Bonded when this link was opened: a silent car then usually means the stored pairing doesn't match. */
     private var bondedAtStart = false
+    /** When the subscription written after ClientInfo was sent, for its timing in the diagnostic. */
+    private var lateCccdAt = 0L
 
     /** The car accepted Android's pairing during this attempt: forgetting it again would only loop. */
     private var pairedThisRun = false
@@ -109,8 +111,13 @@ class BleNegotiator(context: Context) {
             override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) = dispatch(gatt) {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     val stalled = bondedAtStart && mutable.value.stage in setOf(BootstrapStage.SUBSCRIBING, BootstrapStage.WRITING)
-                    val advice = if (BleLinkFacts.bondMismatch(status) || stalled)
-                        "${bondedAdvice()}${BleLinkFacts.oemAdvice(oemInstalled())}" else ""
+                    val advice = when {
+                        BleLinkFacts.bondMismatch(status) || stalled -> "${bondedAdvice()}${BleLinkFacts.oemAdvice(oemInstalled())}"
+                        // The car got ClientInfo and hung up before any reply: it refused something in it.
+                        mutable.value.writeConfirmed && mutable.value.stage == BootstrapStage.WAITING_SERVER ->
+                            ". El coche recibió ClientInfo y cerró sin responder. Revisa que el código escrito sea el que muestra el coche en ese momento"
+                        else -> ""
+                    }
                     fail("Enlace BLE cerrado tras ${elapsed()} ms en ${mutable.value.stage}: ${BleLinkFacts.disconnectReason(status)}; estado Android=$newState; escritura confirmada=${mutable.value.writeConfirmed}$advice")
                 }
                 else if (newState == BluetoothProfile.STATE_CONNECTED && mutable.value.stage == BootstrapStage.CONNECTING) {
@@ -190,6 +197,11 @@ class BleNegotiator(context: Context) {
                     if (status == BluetoothGatt.GATT_SUCCESS) write(gatt)
                     else if (!localSubscribeOnly && info != null) retryWithoutCccd(device, info, onServer, "suscripción rechazada ($status)")
                     else fail("Suscripción GATT falló ($status)")
+                } else if (mutable.value.stage == BootstrapStage.WAITING_SERVER && descriptor.uuid == cccd) {
+                    val took = SystemClock.elapsedRealtime() - lateCccdAt
+                    update(BootstrapStage.WAITING_SERVER, if (status == BluetoothGatt.GATT_SUCCESS)
+                        "Suscripción después de ClientInfo aceptada en $took ms; esperando ServerInfo"
+                        else "Suscripción después de ClientInfo rechazada ($status) en $took ms; esperando ServerInfo")
                 }
             }
             override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) = dispatch(gatt) {
@@ -198,7 +210,24 @@ class BleNegotiator(context: Context) {
                 mutable.value = mutable.value.copy(writeConfirmed = true)
                 payload?.fill(0); payload = null
                 update(BootstrapStage.WAITING_SERVER, "ClientInfo confirmado; esperando respuesta del receptor")
-                delivery.acknowledge()?.let { accept(it) }
+                delivery.acknowledge()?.let { accept(it); return@dispatch }
+                // Seen on an AION UT: it never answers the subscription before ClientInfo, and without one it closes
+                // ~220 ms after ClientInfo. Same standard subscription, written right after ClientInfo instead.
+                val rx = server
+                val descriptor = rx?.getDescriptor(cccd)
+                if (localSubscribeOnly && rx != null && descriptor != null) {
+                    lateCccdAt = SystemClock.elapsedRealtime()
+                    val enable = if (rx.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY == 0 &&
+                        rx.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                        else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    val ok = if (Build.VERSION.SDK_INT >= 33) gatt.writeDescriptor(descriptor, enable) == BluetoothStatusCodes.SUCCESS
+                        else { @Suppress("DEPRECATION")
+                            descriptor.value = enable
+                            @Suppress("DEPRECATION") gatt.writeDescriptor(descriptor)
+                        }
+                    update(BootstrapStage.WAITING_SERVER, if (ok) "ClientInfo confirmado; suscribiendo después de ClientInfo"
+                        else "ClientInfo confirmado; Android no aceptó la suscripción posterior")
+                }
             }
             override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
                 receive(gatt, characteristic, value)
