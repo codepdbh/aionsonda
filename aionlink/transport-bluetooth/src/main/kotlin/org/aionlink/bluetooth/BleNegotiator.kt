@@ -56,7 +56,10 @@ class BleNegotiator(context: Context) {
 
     fun start(device: BluetoothDevice, info: ClientInfo, onServer: (ServerInfo) -> Unit) {
         pairedThisRun = false
-        startInternal(device, info, onServer)
+        // Always read the car's GATT table from the car. Seen on an AION UT: Android's saved copy was stale (the car
+        // reported 4 services one time and 3 the next), the subscription went to the wrong place and the car stayed
+        // silent; with the table read again, the same car confirmed ClientInfo at once.
+        startInternal(device, info, onServer, fresh = true)
     }
 
     /** What to tell the owner when a bonded car stays silent. */
