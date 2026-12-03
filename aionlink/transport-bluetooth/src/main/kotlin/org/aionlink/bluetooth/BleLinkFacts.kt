@@ -37,6 +37,10 @@ object BleLinkFacts {
     /** Services discovered this fast never left the phone: Android served its cached copy of the car's table. */
     fun fromCache(discoveryMs: Long) = discoveryMs < 40
 
+    /** Short local key for one car (hash of its Bluetooth address): settings per car without storing the address. */
+    fun carKey(address: String): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(("aionsonda:" + address.uppercase()).toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+
     const val FORGET_CAR_ADVICE = "Prueba esto: en Ajustes > Bluetooth del teléfono, olvida/desvincula el coche y vuelve a " +
         "pulsar «Buscar mi coche». Si Android muestra una ventana de emparejamiento, escribe el código que muestra el coche. " +
         "Después puedes volver a vincular el coche para llamadas"

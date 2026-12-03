@@ -299,6 +299,8 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
     }
+    /** Hashed key of the car of the current attempt, for its ClientInfo variant; never exported. */
+    private var lastCarKey: String? = null
     fun cancelPrepared(reason: String = "Entrada de c\u00f3digo cancelada") {
         prepareHandler.removeCallbacks(prepareExpiry)
         val existed = prepared != null
@@ -333,7 +335,12 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             val id = preferences.getString("id", null) ?: java.util.UUID.randomUUID().toString().replace("-", "").take(6).also {
                 preferences.edit().putString("id", it).apply()
             }
-            val hello = ClientInfo(id, Build.MODEL, pin, request.local.platformAddress, request.local.supports5Ghz, consentToAnonymized)
+            // Car that hung up after a previous ClientInfo: alternate the observed band value (0 = 2.4 GHz only).
+            lastCarKey = ClientInfoVariant.carKey(peer.address)
+            val band24 = ClientInfoVariant.band24(getApplication(), lastCarKey)
+            val supports5Ghz = request.local.supports5Ghz && !band24
+            val hello = ClientInfo(id, Build.MODEL, pin, request.local.platformAddress, supports5Ghz, consentToAnonymized)
+            event("Variante ClientInfo: banda=${if (supports5Ghz) "5 GHz admitido" else "solo 2,4 GHz"}${if (band24) " (variante tras rechazo del coche)" else ""}")
             mutableConnectionNotice.value = "Intentando ClientInfo normal; espera confirmaci\u00f3n de escritura"
             event("Identidad local=$disclosure; consentimiento experimental=$consentToAnonymized; sin valor de direcci\u00f3n")
             event("PIN entregado al intercambio normal; valor omitido, env\u00edo todav\u00eda sin confirmar")
@@ -447,6 +454,16 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         savings.restorePending()
         viewModelScope.launch { bootstrap.state.collect {
             event("Intercambio BLE: ${it.stage}; ${it.message}")
+            if (it.carRejected && bootstrap.state.value == it) lastCarKey?.let { key ->
+                val next = ClientInfoVariant.rejected(getApplication(), key)
+                val notice = "El coche rechazó la conexión al recibir los datos. El próximo intento usará " +
+                    (if (next) "la banda de 2,4 GHz" else "la banda normal") +
+                    ". Escribe el código que muestre el coche en ese momento: cambia en cada intento"
+                mutableConnectionNotice.value = notice; event(notice)
+            }
+            if (it.stage == org.aionlink.bluetooth.BootstrapStage.SERVER_RECEIVED) lastCarKey?.let { key ->
+                event("El coche aceptó ClientInfo con la variante ${if (ClientInfoVariant.band24(getApplication(), key)) "2,4 GHz" else "normal"}; se conserva")
+            }
             if (it.stage in setOf(org.aionlink.bluetooth.BootstrapStage.ERROR, org.aionlink.bluetooth.BootstrapStage.CANCELLED) && bootstrap.state.value == it) {
                 clearAutoAuth("AUTH automático cancelado por fin de intercambio BLE")
                 if (network.state.value.stage == NetworkStage.READY) network.stop()

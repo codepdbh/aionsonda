@@ -48,6 +48,8 @@ fun ConnectionCodeDialog(readiness: CodeReadiness, detail: String, onSubmit: (St
                 modifier = Modifier.testTag("connection-code"),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 visualTransformation = PasswordVisualTransformation())
+            Text("Escribe el código que muestra el coche ahora mismo: cambia en cada intento.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
             Text(if (code.isEmpty()) "La clave no se guarda ni se exporta."
                 else "Clave introducida sólo en memoria; todavía no se ha enviado.")
             if (readiness == CodeReadiness.BLOCKED) Text("Envío bloqueado. Introducir la clave no resuelve el requisito pendiente. Cerrar la descarta.")

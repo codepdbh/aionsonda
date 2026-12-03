@@ -30,4 +30,12 @@ class BleLinkFactsTest {
         assertEquals("", BleLinkFacts.oemAdvice(emptyList()))
         assertTrue(BleLinkFacts.oemAdvice(listOf("com.miui.carlink")).contains("com.miui.carlink"))
     }
+
+    @Test fun carKeyIsStableShortAndHidesTheAddress() {
+        val key = BleLinkFacts.carKey("aa:bb:cc:dd:ee:ff")
+        assertEquals(key, BleLinkFacts.carKey("AA:BB:CC:DD:EE:FF"))
+        assertEquals(16, key.length)
+        assertFalse(key.contains("aa:bb", ignoreCase = true))
+        assertTrue(key != BleLinkFacts.carKey("AA:BB:CC:DD:EE:00"))
+    }
 }
