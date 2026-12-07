@@ -301,6 +301,8 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     }
     /** Hashed key of the car of the current attempt, for its ClientInfo variant; never exported. */
     private var lastCarKey: String? = null
+    /** The car advertised that it waits for one specific other phone. */
+    private var lastDirected = false
     fun cancelPrepared(reason: String = "Entrada de c\u00f3digo cancelada") {
         prepareHandler.removeCallbacks(prepareExpiry)
         val existed = prepared != null
@@ -337,6 +339,8 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             }
             // Car that hung up after a previous ClientInfo: alternate the observed band value (0 = 2.4 GHz only).
             lastCarKey = ClientInfoVariant.carKey(peer.address)
+            lastDirected = discovery.devices.value.firstOrNull { it.id == request.peerId }?.advertisement?.directed == true
+            if (lastDirected) event("Aviso: el coche anuncia reconexión dirigida a otro teléfono; puede rechazar este")
             val band24 = ClientInfoVariant.band24(getApplication(), lastCarKey)
             val supports5Ghz = request.local.supports5Ghz && !band24
             val hello = ClientInfo(id, Build.MODEL, pin, request.local.platformAddress, supports5Ghz, consentToAnonymized)
@@ -399,6 +403,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         discovery.devices.value.forEach { peer ->
             appendLine("ID temporal=${peer.id}; transporte=${peer.transport}; RSSI=${peer.rssi}; conectable=${peer.connectable}; servicios anunciados=${peer.observedServiceCount}")
             appendLine("Indicios UUID estáticos=${peer.recognizedServices.sorted().joinToString().ifEmpty { "ninguno" }}; compatibilidad=DESCONOCIDA")
+            appendLine("Anuncio del coche: ${peer.advertisement?.summary() ?: "sin datos ICCOA reconocibles"}")
         }
         appendLine("No se incluyen nombres, MAC, PIN ni datos crudos de anuncios.")
         val inspection = gatt.state.value
@@ -455,10 +460,12 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch { bootstrap.state.collect {
             event("Intercambio BLE: ${it.stage}; ${it.message}")
             if (it.carRejected && bootstrap.state.value == it) lastCarKey?.let { key ->
-                val next = ClientInfoVariant.rejected(getApplication(), key)
-                val notice = "El coche rechazó la conexión al recibir los datos. El próximo intento usará " +
-                    (if (next) "la banda de 2,4 GHz" else "la banda normal") +
-                    ". Escribe el código que muestre el coche en ese momento: cambia en cada intento"
+                val notice = if (lastDirected) DIRECTED_ADVICE else {
+                    val next = ClientInfoVariant.rejected(getApplication(), key)
+                    "El coche rechazó la conexión al recibir los datos. El próximo intento usará " +
+                        (if (next) "la banda de 2,4 GHz" else "la banda normal") +
+                        ". Escribe el código que muestre el coche en ese momento: cambia en cada intento"
+                }
                 mutableConnectionNotice.value = notice; event(notice)
             }
             if (it.stage == org.aionlink.bluetooth.BootstrapStage.SERVER_RECEIVED) lastCarKey?.let { key ->
@@ -914,3 +921,8 @@ internal fun diagnosticFileName(context: android.content.Context): String {
     val time = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
     return "$app-diagnostico-$version-$time.txt"
 }
+
+/** The car only accepts the phone it last connected to (seen in its advertisement); nothing in ClientInfo can change that. */
+internal const val DIRECTED_ADVICE = "El coche está esperando reconectar con OTRO teléfono que ya usó CarLink, y rechaza " +
+    "cualquier otro. En la pantalla del coche: pulsa «Cancelar» (no «Reconectar»), entra en los ajustes de CarLink y " +
+    "borra los teléfonos guardados o elige conectar un teléfono nuevo. Después vuelve a pulsar «Buscar mi coche»"

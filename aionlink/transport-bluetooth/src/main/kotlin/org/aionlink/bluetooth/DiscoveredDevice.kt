@@ -3,7 +3,9 @@ package org.aionlink.bluetooth
 data class DiscoveredDevice(
     val id: String, val name: String, val transport: String, val rssi: Int?,
     val observedServiceCount: Int = 0, val recognizedServices: Set<String> = emptySet(),
-    val connectable: Boolean? = null
+    val connectable: Boolean? = null,
+    /** Non-identifying fields of the car's ICCOA advertisement, when present. */
+    val advertisement: CarAdvertisement? = null
 )
 
 /** Preserve first-seen position and accumulated public evidence within one search. */
@@ -15,6 +17,7 @@ internal fun mergeObservation(current: List<DiscoveredDevice>, incoming: Discove
         name = if (incoming.name == "Sin nombre") previous.name else incoming.name,
         rssi = incoming.rssi ?: previous.rssi,
         connectable = incoming.connectable ?: previous.connectable,
+        advertisement = incoming.advertisement ?: previous.advertisement,
         observedServiceCount = maxOf(previous.observedServiceCount, incoming.observedServiceCount),
         recognizedServices = previous.recognizedServices + incoming.recognizedServices)
     return current.toMutableList().also { it[index] = merged }

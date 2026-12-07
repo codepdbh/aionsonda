@@ -38,14 +38,15 @@ class BluetoothDiscovery(context: Context) {
     private val timeout = Runnable { stop() }
 
     @SuppressLint("MissingPermission")
-    private fun found(device: BluetoothDevice, transport: String, rssi: Int?, services: Set<String> = emptySet(), connectable: Boolean? = null) {
+    private fun found(device: BluetoothDevice, transport: String, rssi: Int?, services: Set<String> = emptySet(), connectable: Boolean? = null,
+                      advertisement: CarAdvertisement? = null) {
         if (!scanning) return
         try {
             val key = device.address + transport
             val id = identities.getOrPut(key) { UUID.randomUUID().toString().take(8) }
             if (transport == "BLE") handles[id] = device
             val item = DiscoveredDevice(id, device.name ?: "Sin nombre", transport, rssi,
-                services.size, AdvertisementEvidence.recognizedServices(services), connectable)
+                services.size, AdvertisementEvidence.recognizedServices(services), connectable, advertisement)
             mutableDevices.value = mergeObservation(mutableDevices.value, item)
         } catch (_: SecurityException) { stop("Permiso Bluetooth revocado") }
     }
@@ -61,8 +62,11 @@ class BluetoothDiscovery(context: Context) {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             // Export only allowlisted public protocol UUIDs, never raw service/manufacturer data.
             val services = result.scanRecord?.serviceUuids?.map { it.uuid.toString() }?.toSet() ?: emptySet()
+            // Parsed at once into non-identifying fields; the raw bytes are not kept.
+            val advertisement = CarAdvertisement.parse(result.scanRecord?.getServiceData(
+                android.os.ParcelUuid.fromString(CarAdvertisement.SERVICE_DATA_UUID)))
             handler.post {
-                if (generation == scanGeneration) found(result.device, "BLE", result.rssi, services, result.isConnectable)
+                if (generation == scanGeneration) found(result.device, "BLE", result.rssi, services, result.isConnectable, advertisement)
             }
         }
         override fun onBatchScanResults(results: MutableList<ScanResult>) {

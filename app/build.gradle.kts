@@ -147,8 +147,8 @@ android {
             applicationId = "codepdbh.aionsonda.unit"
             manifestPlaceholders["permissionPrefix"] = "codepdbh.aionsonda.unit"
             // Own version line; the receiver code inside is Open Headunit 4.0.0-beta2 (Lite) at the fork's commit.
-            versionCode = 7
-            versionName = "1.0.0-alpha7"
+            versionCode = 8
+            versionName = "1.0.0-alpha8"
             minSdk = 29 // AionLink's modules
             ndk { abiFilters += "arm64-v8a" }
             @Suppress("DEPRECATION")
