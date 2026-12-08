@@ -23,6 +23,7 @@
         android:label="AionSonda"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
+        android:localeConfig="@xml/sonda_locales"
         tools:replace="android:label,android:icon,android:allowBackup">
 
         <activity

@@ -33,20 +33,20 @@ object AndroidAutoOnboarding {
         val verified = verified(context)
         val server = ReceiverHost.serverReached?.invoke()
         return listOf(
-            StepState(Step.INSTALL, "Instala o actualiza Android Auto", "Desde Play Store. Se detecta automáticamente",
+            StepState(Step.INSTALL, context.getString(R.string.sonda_install_or_update_android_auto), context.getString(R.string.sonda_install_from_the_play_store),
                 installed, auto = true),
-            StepState(Step.OPEN, "Ábrelo una vez y acepta sus pantallas",
-                "Condiciones, permisos y avisos de Android Auto. Hasta que no se aceptan, el coche no recibe imagen",
+            StepState(Step.OPEN, context.getString(R.string.sonda_open_android_auto_and_accept_its_prompts),
+                context.getString(R.string.sonda_accept_android_auto_terms_permissions_and_prompts),
                 verified || p.getBoolean(Step.OPEN.name, false), auto = false),
-            StepState(Step.DEVELOPER, "Activa su modo desarrollador",
-                "En los ajustes de Android Auto baja hasta «Versión» y tócala 10 veces; acepta el aviso",
+            StepState(Step.DEVELOPER, context.getString(R.string.sonda_enable_developer_mode),
+                context.getString(R.string.sonda_in_android_auto_settings_tap_version_times),
                 verified || p.getBoolean(Step.DEVELOPER.name, false), auto = false),
-            StepState(Step.SERVER, "Enciende el servidor de unidad principal",
-                if (server == false) "Estaba apagado en el último intento: menú ⋮ → «Iniciar servidor unidad princ.»"
-                else "Menú ⋮ de Android Auto → «Iniciar servidor unidad princ.». Se apaga al reiniciar el teléfono o actualizar Android Auto",
+            StepState(Step.SERVER, context.getString(R.string.sonda_start_the_head_unit_server),
+                if (server == false) context.getString(R.string.sonda_the_server_was_off_on_the_last)
+                else context.getString(R.string.sonda_in_android_auto_tap_start_head_unit),
                 server == true || (server == null && (verified || p.getBoolean(Step.SERVER.name, false))), auto = server != null),
-            StepState(Step.TEST, "Pruébalo en el teléfono",
-                "Arranca Android Auto aquí. Si pide permisos o muestra avisos en el teléfono, acéptalos. Termina solo cuando llega imagen",
+            StepState(Step.TEST, context.getString(R.string.sonda_test_on_the_phone),
+                context.getString(R.string.sonda_start_android_auto_here_and_accept_any),
                 verified, auto = true),
         )
     }

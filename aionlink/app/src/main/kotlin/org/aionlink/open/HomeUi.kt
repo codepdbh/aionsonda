@@ -1,5 +1,6 @@
 package org.aionlink.open
 
+import androidx.compose.ui.res.stringResource
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
@@ -164,13 +165,13 @@ data class SetupItem(val title: String, val detail: String, val done: Boolean, v
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (pendingRequired > 0) "Antes de conectar" else "Recomendado",
+                    Text(if (pendingRequired > 0) stringResource(R.string.sonda_before_connecting) else stringResource(R.string.sonda_recommended),
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("$done de ${items.size} listos", style = MaterialTheme.typography.bodySmall,
+                    Text(stringResource(R.string.sonda_d_of_d_ready, done, items.size), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (pendingRequired > 0) Surface(shape = CircleShape, color = Busy.copy(alpha = 0.18f)) {
-                    Text("Faltan $pendingRequired", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    Text(stringResource(R.string.sonda_d_needed, pendingRequired), Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         style = MaterialTheme.typography.labelMedium, color = Busy, fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -185,7 +186,7 @@ data class SetupItem(val title: String, val detail: String, val done: Boolean, v
                 TextButton(onClick = { open = !open }) {
                     Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Live, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (open) "Ocultar los ${finished.size} listos" else "${finished.size} listos")
+                    Text(if (open) stringResource(R.string.sonda_hide_d_completed, finished.size) else stringResource(R.string.sonda_d_completed, finished.size))
                     Icon(if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = null)
                 }
                 AnimatedVisibility(open) {
@@ -211,7 +212,7 @@ data class SetupItem(val title: String, val detail: String, val done: Boolean, v
                 Text(item.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                 if (!item.done) {
                     if (!item.required) Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-                        Text("Recomendado", Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
+                        Text(stringResource(R.string.sonda_recommended), Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -237,9 +238,9 @@ data class SetupItem(val title: String, val detail: String, val done: Boolean, v
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Rounded.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Column {
-                    Text("Primeros pasos con Android Auto", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    Text(stringResource(R.string.sonda_android_auto_setup), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text("Solo la primera vez, con el teléfono en la mano. Sin esto el coche se desconecta",
+                    Text(stringResource(R.string.sonda_complete_this_setup_on_the_phone_before),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
                 }
             }
@@ -262,12 +263,12 @@ data class SetupItem(val title: String, val detail: String, val done: Boolean, v
                             Text(step.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val label = when (step.step) {
-                                    AndroidAutoOnboarding.Step.INSTALL -> "Abrir Play Store"
-                                    AndroidAutoOnboarding.Step.TEST -> if (testRunning) "Probando…" else "Probar ahora"
-                                    else -> "Abrir Android Auto"
+                                    AndroidAutoOnboarding.Step.INSTALL -> stringResource(R.string.sonda_open_play_store)
+                                    AndroidAutoOnboarding.Step.TEST -> if (testRunning) stringResource(R.string.sonda_testing) else stringResource(R.string.sonda_test_now)
+                                    else -> stringResource(R.string.sonda_open_android_auto)
                                 }
                                 Button(onClick = { onAction(step.step) }, enabled = !(step.step == AndroidAutoOnboarding.Step.TEST && testRunning)) { Text(label) }
-                                if (!step.auto) OutlinedButton(onClick = { onConfirm(step.step) }) { Text("Hecho", maxLines = 1, softWrap = false) }
+                                if (!step.auto) OutlinedButton(onClick = { onConfirm(step.step) }) { Text(stringResource(R.string.sonda_done), maxLines = 1, softWrap = false) }
                             }
                             if (step.step == AndroidAutoOnboarding.Step.TEST && testRunning)
                                 LinearProgressIndicator(Modifier.fillMaxWidth().clip(RoundedCornerShape(3.dp)))
@@ -299,9 +300,9 @@ data class SetupItem(val title: String, val detail: String, val done: Boolean, v
             }
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("Receptor ICCOA CarLink", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.sonda_iccoa_carlink_receiver), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(onClick = onConnect, enabled = enabled, shape = CircleShape) { Text("Conectar") }
+            Button(onClick = onConnect, enabled = enabled, shape = CircleShape) { Text(stringResource(R.string.sonda_connect)) }
         }
     }
 }
@@ -314,19 +315,20 @@ data class SetupItem(val title: String, val detail: String, val done: Boolean, v
 @Composable fun RestrictedSettingsGuide(kind: SpecialAccess.Kind, onDismiss: () -> Unit, onTry: () -> Unit, onAppInfo: () -> Unit) {
     AlertDialog(onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-        title = { Text("Activar ${kind.title}") },
+        title = { Text(stringResource(R.string.sonda_settings_activate,
+            stringResource(if (kind == SpecialAccess.Kind.ACCESSIBILITY) R.string.sonda_settings_touch else R.string.sonda_settings_notifications))) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Como AionSonda se instaló desde un archivo APK, Android bloquea este permiso hasta que lo autorices. Se hace una sola vez:",
+                Text(stringResource(R.string.sonda_android_restricts_this_setting_for_apps_installed),
                     style = MaterialTheme.typography.bodyMedium)
-                GuideStep(1, "Intenta activarlo", "Toca el interruptor de AionSonda. Si Android dice «Ajuste restringido», acepta y vuelve aquí.",
-                    "Intentar activar", onTry)
-                GuideStep(2, "Permite los ajustes restringidos", "En la información de AionSonda: ${SpecialAccess.brandHint()} Confirma con tu PIN o huella.",
-                    "Abrir información de la app", onAppInfo)
-                GuideStep(3, "Actívalo de nuevo", "Ahora el interruptor ya funciona.", "Activar", onTry)
+                GuideStep(1, stringResource(R.string.sonda_try_enabling_it), stringResource(R.string.sonda_toggle_aionsonda_if_android_shows_restricted_setting),
+                    stringResource(R.string.sonda_try_enabling), onTry)
+                GuideStep(2, stringResource(R.string.sonda_allow_restricted_settings), stringResource(R.string.sonda_settings_allow_detail),
+                    stringResource(R.string.sonda_open_app_info), onAppInfo)
+                GuideStep(3, stringResource(R.string.sonda_enable_it_again), stringResource(R.string.sonda_turn_on_the_aionsonda_switch), stringResource(R.string.sonda_enable), onTry)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Listo") } })
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.sonda_homeui_done)) } })
 }
 
 @Composable private fun GuideStep(number: Int, title: String, detail: String, button: String, onClick: () -> Unit) {

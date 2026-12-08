@@ -26,6 +26,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -59,6 +60,8 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     val session = SessionCoordinator(ICCOAProtocolAdapter())
     private val mutableEvents = MutableStateFlow(listOf("Cliente de investigación iniciado. Compatibilidad sin verificar."))
     val events = mutableEvents.asStateFlow()
+    private val lastSession = diagnosticJournal(application)
+    private var recordingAttempt = false
     val usb = UsbAccessoryClient(application, ::event)
     val savings = PhoneSavings(application, ::event)
     val projection = ProjectionSession(application, savings, ::event)
@@ -196,12 +199,34 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         ProjectionService.start(getApplication(), resultCode, data)
         event("Captura de pantalla autorizada para esta sesión; se usará tras PLAY del receptor")
     }
-    fun event(message: String) {
+    @Synchronized fun event(message: String) {
         // Events are already anonymized for export; mirroring them to the local log lets ADB follow a test.
         android.util.Log.i("AionLink", message)
-        val next = mutableEvents.value + "${java.time.Instant.now()} $message"
+        val line = "${java.time.Instant.now()} $message"
+        val next = mutableEvents.value + line
         droppedEvents += (next.size - 500).coerceAtLeast(0)
         mutableEvents.value = next.takeLast(500)
+        lastSession.record(line)
+    }
+    private fun beginDiagnosticAttempt(kind: String) {
+        val app = getApplication<Application>()
+        val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName
+        lastSession.begin("$version | Android API ${Build.VERSION.SDK_INT} | ${java.time.Instant.now()} UTC | $kind")
+        recordingAttempt = true
+    }
+
+    private fun finishDiagnosticAttempt() {
+        lastSession.finish()
+        recordingAttempt = false
+    }
+
+    private companion object {
+        private var journal: LastSessionJournal? = null
+
+        @Synchronized fun diagnosticJournal(app: Application): LastSessionJournal = journal ?: LastSessionJournal(
+            app.noBackupFilesDir.resolve("aionlink-last-session.txt"),
+            java.util.concurrent.Executors.newSingleThreadExecutor(),
+        ).also { journal = it }
     }
     private val exportCapture = DiagnosticExport()
     private val mutablePinRequest = MutableStateFlow<String?>(null)
@@ -238,6 +263,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     fun scan(iccoaOnly: Boolean = true) {
         clearAutoAuth("AUTH automático cancelado por nueva búsqueda"); cancelPrepared(); gatt.cancel(); bootstrap.cancel("Nueva b\u00fasqueda"); network.stop("Nueva b\u00fasqueda")
         discovery.stop()
+        beginDiagnosticAttempt(if (iccoaOnly) "ICCOA search / Búsqueda ICCOA" else "General Bluetooth search / Búsqueda Bluetooth general")
         session.startDiscovery(); event("Modo: ${if (iccoaOnly) "ICCOA FCFB" else "general Classic/BLE"}"); event("Descubrimiento Bluetooth solicitado por el usuario")
         discovery.start(iccoaOnly) { error ->
             if (error != null) { session.transportError(); event(error) }
@@ -247,12 +273,22 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     fun stop() { stopAll("Detenido por el usuario") }
     private fun stopAll(reason: String) {
         prepareHandler.removeCallbacks(backgroundExpiry)
+        if (recordingAttempt) {
+            val video = projection.stream.value
+            val touch = projection.touch.value
+            event("Resumen al cerrar: BLE=${bootstrap.state.value.stage}; red=${network.state.value.stage}; " +
+                "AUTH=${network.authExchange.value.stage}; CONTROL=${projection.control.value.stage}; " +
+                "RTSP=${projection.rtsp.value.stage}; vídeo=${video.stage}; H264=${video.accessUnits}; " +
+                "AAC=${video.audioFrames}; táctil=${touch.events}/${touch.injected}")
+        }
         clearAutoAuth("AUTH automático cancelado: $reason")
         cancelPrepared(reason); discovery.stop(); gatt.cancel(); bootstrap.cancel(reason); network.stop(reason)
         projection.stop(reason)
         usb.stop(); session.disconnect(); event(reason)
+        finishDiagnosticAttempt()
     }
     fun inspect(peerId: String) {
+        if (!recordingAttempt) beginDiagnosticAttempt("BLE inspection / Inspección BLE")
         val peer = discovery.observedBleDevice(peerId)
         if (peer == null) { event("Dispositivo no disponible; realiza una nueva búsqueda"); return }
         discovery.stop()
@@ -264,6 +300,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
     fun prepareConnection(peerId: String, readOnly: Boolean = false) {
+        if (!recordingAttempt) beginDiagnosticAttempt("Connection attempt / Intento de conexión")
         if (discovery.observedBleDevice(peerId) == null) { event("Receptor no disponible; busca de nuevo"); return }
         cancelPrepared(); discovery.stop(); gatt.cancel(); bootstrap.reset()
         attemptNumber++; event("Intento local #$attemptNumber; modo=${if (readOnly) "READ_ONLY_NO_PIN" else "NORMAL_CLIENT_INFO"}")
@@ -377,7 +414,17 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             prepareHandler.postDelayed(backgroundExpiry, 50000)
         } else stopAll("Activity en segundo plano (puede incluir selector de archivos o cambio de app)")
     }
-    fun denied() { session.permissionDenied(); event("Permisos de descubrimiento denegados") }
+    fun denied() {
+        beginDiagnosticAttempt("Bluetooth permissions / Permisos Bluetooth")
+        session.permissionDenied()
+        event("Permisos de descubrimiento denegados")
+        finishDiagnosticAttempt()
+    }
+    fun noteSetupBlocked(kind: String, reason: String) {
+        if (!recordingAttempt) beginDiagnosticAttempt(kind)
+        event(reason)
+        finishDiagnosticAttempt()
+    }
     fun sendExperimentalAuth(pin: String) = sendExperimentalAuthBytes(pin.toByteArray(Charsets.US_ASCII))
     private fun sendExperimentalAuthBytes(pin: ByteArray) {
         val preferences = getApplication<Application>().getSharedPreferences("own-client", 0)
@@ -453,7 +500,13 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         appendLine("USB detalle=${cable.message ?: "sin incidencias registradas"}")
         appendLine("No se incluye serial USB ni payload. USB abierto no implica sesión ICCOA.")
         appendLine(virtualProbeJournal.snapshot())
-        append(events.value.joinToString("\n"))
+        appendLine(events.value.joinToString("\n"))
+        val saved = lastSession.currentAttempt() ?: lastSession.previousAttempt()
+        if (saved != null) {
+            appendLine()
+            appendLine("--- Last recorded attempt / Último intento guardado ---")
+            append(saved)
+        }
     }
     init {
         savings.restorePending()
@@ -513,6 +566,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
 
 class MainActivity : ComponentActivity() {
     private lateinit var diagnostics: DiagnosticsViewModel
+    override fun attachBaseContext(newBase: android.content.Context) = super.attachBaseContext(AppLanguage.legacyContext(newBase))
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         diagnostics = ViewModelProvider(this)[DiagnosticsViewModel::class.java]
@@ -520,7 +574,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() { super.onResume(); if (::diagnostics.isInitialized) diagnostics.let { it.resumed(); it.usb.refresh() } }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); diagnostics.usb.refresh() }
-    override fun onStop() { if (::diagnostics.isInitialized) diagnostics.background(); super.onStop() }
+    override fun onStop() { if (!isChangingConfigurations && ::diagnostics.isInitialized) diagnostics.background(); super.onStop() }
 }
 
 @Composable fun AionLinkScreen(model: DiagnosticsViewModel = viewModel()) {
@@ -579,7 +633,8 @@ class MainActivity : ComponentActivity() {
     val networkPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val request = authorizedConnect; authorizedConnect = null
         if (request != null && model.network.hasPermissions()) model.prepareConnection(request.first, request.second)
-        else model.event("Permisos Wi-Fi no concedidos; intercambio no iniciado")
+        else if (request != null) model.noteSetupBlocked("Connection requested / Conexión solicitada",
+            "Permisos Wi-Fi no concedidos; intercambio no iniciado")
     }
     var pendingUsb by remember { mutableStateOf<Pair<String,Boolean>?>(null) }
     var requestedIccoaOnly by remember { mutableStateOf(true) }
@@ -587,6 +642,15 @@ class MainActivity : ComponentActivity() {
         if (model.discovery.hasPermissions()) model.scan(requestedIccoaOnly) else model.denied()
     }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val languageActivity = context as? MainActivity
+    var chooseLanguage by rememberSaveable { mutableStateOf(!AppLanguage.selected(context)) }
+    if (chooseLanguage && languageActivity != null) AlertDialog(
+        onDismissRequest = { if (AppLanguage.selected(context)) chooseLanguage = false },
+        title = { Text("Idioma / Language") },
+        text = { Text("Elige tu idioma. / Choose your language.") },
+        confirmButton = { TextButton(onClick = { chooseLanguage = false; AppLanguage.select(languageActivity, "en") }) { Text("English") } },
+        dismissButton = { TextButton(onClick = { chooseLanguage = false; AppLanguage.select(languageActivity, "es") }) { Text("Español") } },
+    )
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         val frozen = model.consumeExport()
         if (uri != null && frozen == null) {
@@ -601,10 +665,10 @@ class MainActivity : ComponentActivity() {
     pendingPeer?.let { peerId ->
         AlertDialog(
             onDismissRequest = { pendingPeer = null },
-            title = { Text("Comprobar el enlace con tu vehículo") },
-            text = { Text("Selecciona únicamente tu vehículo, estacionado. Se abrirá una conexión BLE para descubrir servicios y se cerrará al terminar. No se envía PIN ni autenticación y todavía no hay proyección.") },
-            confirmButton = { TextButton(onClick = { pendingPeer = null; model.inspect(peerId) }) { Text("Conectar a mi vehículo") } },
-            dismissButton = { TextButton(onClick = { pendingPeer = null }) { Text("Cancelar") } }
+            title = { Text(stringResource(R.string.sonda_check_the_link_to_your_vehicle)) },
+            text = { Text(stringResource(R.string.sonda_select_your_own_parked_vehicle_this_opens)) },
+            confirmButton = { TextButton(onClick = { pendingPeer = null; model.inspect(peerId) }) { Text(stringResource(R.string.sonda_connect_to_my_vehicle)) } },
+            dismissButton = { TextButton(onClick = { pendingPeer = null }) { Text(stringResource(R.string.sonda_mainactivity_cancel)) } }
         )
     }
     if (pendingAuthProbe) AuthProbeDialog(
@@ -618,28 +682,33 @@ class MainActivity : ComponentActivity() {
         audioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
     }, onDismiss = { showCaptureGuide = false })
     pendingConnect?.let {
-        ConnectionCodeDialog(codeReadiness, connectionNotice, onSubmit = model::submitPin,
+        val detail = if (context.resources.configuration.locales[0].language != "en") connectionNotice else when (codeReadiness) {
+            CodeReadiness.PREPARING -> stringResource(R.string.sonda_pin_preparing)
+            CodeReadiness.ANONYMIZED_EXPERIMENT -> stringResource(R.string.sonda_pin_anonymous)
+            CodeReadiness.READY -> stringResource(R.string.sonda_pin_ready)
+            CodeReadiness.BLOCKED -> stringResource(R.string.sonda_pin_blocked)
+            CodeReadiness.IDLE -> stringResource(R.string.sonda_wait_connection)
+        }
+        ConnectionCodeDialog(codeReadiness, detail, onSubmit = model::submitPin,
             onClose = { model.cancelPrepared() })
     }
     pendingRead?.let { peerId ->
         AlertDialog(onDismissRequest = { pendingRead = null },
-            title = { Text("Consulta de diagn\u00f3stico a mi veh\u00edculo") },
-            text = { Text("Confirma que es tu veh\u00edculo estacionado. Se leer\u00e1 ServerInfo durante un m\u00e1ximo de 15 segundos, sin usar PIN ni enviar ClientInfo. La prueba anterior no obtuvo respuesta. Si devuelve par\u00e1metros v\u00e1lidos se intentar\u00e1 formar su red; esto no autentica ICCOA.") },
+            title = { Text(stringResource(R.string.sonda_read_diagnostics_from_my_vehicle)) },
+            text = { Text(stringResource(R.string.sonda_read_only_help)) },
             confirmButton = { TextButton(onClick = {
                 pendingRead = null
                 if (model.network.hasPermissions()) model.prepareConnection(peerId, true)
                 else { authorizedConnect = peerId to true; networkPermission.launch(model.network.requiredPermissions()) }
-            }) { Text("Consultar mi receptor") } },
-            dismissButton = { TextButton(onClick = { pendingRead = null }) { Text("Cancelar") } })
+            }) { Text(stringResource(R.string.sonda_query_my_receiver)) } },
+            dismissButton = { TextButton(onClick = { pendingRead = null }) { Text(stringResource(R.string.sonda_mainactivity_cancel)) } })
     }
     pendingUsb?.let { (id,bootstrap) ->
         AlertDialog(onDismissRequest = { pendingUsb = null },
-            title = { Text(if (bootstrap) "Inicio USB experimental" else "Abrir accesorio USB") },
-            text = { Text(if (bootstrap)
-                "Confirma que el accesorio es tu vehículo estacionado. Se enviarán dos solicitudes de canal observadas en Samsung, para RTSP y UIBC, y se leerán respuestas durante 15 segundos. Aún no hay autenticación ni proyección. No ha sido validado con el AION."
-                else "Confirma que es tu vehículo estacionado. Android pedirá autorización si hace falta. Se abrirá el canal AOA y se observarán datos durante 15 segundos, sin enviar mensajes. No se guardará el contenido.") },
-            confirmButton = { TextButton(onClick = { pendingUsb = null; model.usb.request(id,bootstrap) }) { Text("Continuar con mi vehículo") } },
-            dismissButton = { TextButton(onClick = { pendingUsb = null }) { Text("Cancelar") } })
+            title = { Text(if (bootstrap) stringResource(R.string.sonda_experimental_usb_startup) else stringResource(R.string.sonda_open_usb_accessory)) },
+            text = { Text(stringResource(if (bootstrap) R.string.sonda_usb_bootstrap_help else R.string.sonda_usb_passive_help)) },
+            confirmButton = { TextButton(onClick = { pendingUsb = null; model.usb.request(id,bootstrap) }) { Text(stringResource(R.string.sonda_continue_with_my_vehicle)) } },
+            dismissButton = { TextButton(onClick = { pendingUsb = null }) { Text(stringResource(R.string.sonda_mainactivity_cancel)) } })
     }
     // Re-read permissions and services when the owner comes back from Android's settings.
     var resumeTick by remember { mutableIntStateOf(0) }
@@ -668,19 +737,23 @@ class MainActivity : ComponentActivity() {
         state in setOf(ConnectionState.CONNECTING, ConnectionState.PAIRING, ConnectionState.NEGOTIATING,
             ConnectionState.AUTHENTICATING, ConnectionState.SESSION_ESTABLISHED, ConnectionState.PROJECTION_ACTIVE))
     val status = when {
-        streaming -> HomeStatus(if (carMode && externalHeadunit) "Android Auto en el coche" else "Proyectando en el coche",
-            "Puedes apagar la pantalla del teléfono. ${videoStream.accessUnits} cuadros enviados", HomeTone.LIVE)
-        connecting -> HomeStatus("Conectando con el coche", connectionNotice, HomeTone.BUSY)
-        scanning -> HomeStatus("Buscando tu coche", "Abre CarLink en la pantalla del coche, con el coche estacionado", HomeTone.BUSY)
-        headunitPreview && !aaVerified -> HomeStatus("Probando Android Auto en el teléfono",
-            "Si en el teléfono aparecen avisos o permisos de Android Auto, acéptalos. Se detiene solo cuando funciona", HomeTone.BUSY)
-        probeRunning || headunitPreview -> HomeStatus("Prueba local en curso", "No se envía nada al coche", HomeTone.BUSY)
+        streaming -> HomeStatus(stringResource(if (carMode && externalHeadunit) R.string.sonda_aa_live else R.string.sonda_projecting),
+            stringResource(R.string.sonda_frames_sent, videoStream.accessUnits), HomeTone.LIVE)
+        connecting -> HomeStatus(stringResource(R.string.sonda_connecting), stringResource(R.string.sonda_wait_connection), HomeTone.BUSY)
+        scanning -> HomeStatus(stringResource(R.string.sonda_searching), stringResource(R.string.sonda_open_carlink), HomeTone.BUSY)
+        headunitPreview && !aaVerified -> HomeStatus(stringResource(R.string.sonda_testing_phone),
+            stringResource(R.string.sonda_testing_permissions), HomeTone.BUSY)
+        probeRunning || headunitPreview -> HomeStatus(stringResource(R.string.sonda_local_test), stringResource(R.string.sonda_local_only), HomeTone.BUSY)
         state in setOf(ConnectionState.TIMEOUT, ConnectionState.AUTHENTICATION_FAILED, ConnectionState.TRANSPORT_ERROR,
             ConnectionState.PERMISSION_DENIED, ConnectionState.PROTOCOL_UNSUPPORTED) ->
-            HomeStatus("No se pudo conectar", connectionNotice, HomeTone.PROBLEM)
-        setup.any { !it.done && it.required } -> HomeStatus("Falta un paso",
-            "Revisa: " + setup.filter { !it.done && it.required }.joinToString(", ") { it.title }, HomeTone.SETUP)
-        else -> HomeStatus("Listo para conectar", "Abre CarLink en el coche y pulsa Buscar mi coche", HomeTone.IDLE)
+            HomeStatus(stringResource(R.string.sonda_connection_failed), when {
+                connectionNotice == DIRECTED_ADVICE -> stringResource(R.string.sonda_car_waits_for_other_phone)
+                context.resources.configuration.locales[0].language == "es" -> connectionNotice
+                else -> stringResource(R.string.sonda_see_diagnostics)
+            }, HomeTone.PROBLEM)
+        setup.any { !it.done && it.required } -> HomeStatus(stringResource(R.string.sonda_setup_needed),
+            setup.filter { !it.done && it.required }.joinToString(", ") { it.title }, HomeTone.SETUP)
+        else -> HomeStatus(stringResource(R.string.sonda_ready), stringResource(R.string.sonda_ready_detail), HomeTone.IDLE)
     }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var serverOffDialog by remember { mutableStateOf(false) }
@@ -691,6 +764,10 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             HomeHeader(appName, version)
+            if (languageActivity != null) TextButton(onClick = { chooseLanguage = true },
+                enabled = !connecting && !streaming && !scanning && !operationBusy && !headunitPreview && !probeRunning) {
+                Text(stringResource(R.string.sonda_language))
+            }
             StatusCard(status, busy = connecting || scanning || headunitPreview)
             // First use of Android Auto on this phone: guided steps, ending with a real test here before the car.
             if (carMode && externalHeadunit && !aaVerified && !streaming && !connecting) {
@@ -708,7 +785,7 @@ class MainActivity : ComponentActivity() {
                 onTry = { SpecialAccess.openTarget(context, kind) },
                 onAppInfo = { SpecialAccess.open(context, SpecialAccess.appInfo(context), android.content.Intent(android.provider.Settings.ACTION_SETTINGS)) }) }
             if (streaming || connecting) {
-                PrimaryAction("Desconectar", Icons.Rounded.Close, danger = true, onClick = model::stop)
+                PrimaryAction(stringResource(R.string.sonda_disconnect), Icons.Rounded.Close, danger = true, onClick = model::stop)
             } else {
                 val startSearch = {
                     requestedIccoaOnly = true
@@ -716,119 +793,113 @@ class MainActivity : ComponentActivity() {
                 }
                 // No connection to Android Auto's head unit server before the search: a connection that closes at once
                 // leaves it stuck ("Already connected" on the next real session; measured on a Galaxy S25, AA 18.1).
-                PrimaryAction(if (scanning) "Buscando…" else "Buscar mi coche", Icons.Rounded.Search,
+                PrimaryAction(stringResource(if (scanning) R.string.sonda_searching_short else R.string.sonda_search_car), Icons.Rounded.Search,
                     enabled = !scanning && !gattBusy && !probeRunning && !headunitPreview) {
                     // Known from Android Auto's own notification (no connection to the server): off means no picture.
-                    if (carMode && externalHeadunit && ReceiverHost.serverReached?.invoke() == false) serverOffDialog = true
-                    else startSearch()
+                    if (carMode && externalHeadunit && ReceiverHost.serverReached?.invoke() == false) {
+                        model.noteSetupBlocked("Search requested / Búsqueda solicitada",
+                            "Búsqueda no iniciada: AionSonda detectó que el servidor de unidad principal de Android Auto no estaba disponible")
+                        serverOffDialog = true
+                    } else startSearch()
                 }
                 if (serverOffDialog) AlertDialog(onDismissRequest = { serverOffDialog = false },
                     icon = { Icon(Icons.Rounded.Warning, contentDescription = null) },
-                    title = { Text("Enciende el servidor de Android Auto") },
-                    text = { Text("Sin él, el coche se conecta pero no recibe imagen.\n\n" +
-                        "1. Pulsa «Ir a Android Auto».\n" +
-                        "2. Menú ⋮ (arriba a la derecha) → «Iniciar servidor unidad princ.».\n" +
-                        "3. Vuelve aquí y pulsa Buscar mi coche.\n\n" +
-                        "Si no ves esa opción, activa antes el modo desarrollador: toca 10 veces «Versión» en los ajustes de Android Auto.") },
-                    confirmButton = { Button(onClick = { serverOffDialog = false; AndroidAutoOnboarding.openAndroidAuto(context) }) { Text("Ir a Android Auto") } },
+                    title = { Text(stringResource(R.string.sonda_server_start)) },
+                    text = { Text(stringResource(R.string.sonda_server_help)) },
+                    confirmButton = { Button(onClick = { serverOffDialog = false; AndroidAutoOnboarding.openAndroidAuto(context) }) { Text(stringResource(R.string.sonda_open_aa)) } },
                     // Safety valve: the notification is only a signal; the owner can always search if it is on.
-                    dismissButton = { TextButton(onClick = { serverOffDialog = false; startSearch() }) { Text("Ya está encendido, buscar") } })
+                    dismissButton = { TextButton(onClick = { serverOffDialog = false; startSearch() }) { Text(stringResource(R.string.sonda_search_anyway)) } })
                 candidates.forEach { device ->
                     ReceiverRow(device.name, enabled = !gattBusy && device.connectable != false) {
                         if (model.network.hasPermissions()) model.prepareConnection(device.id)
                         else { authorizedConnect = device.id to false; networkPermission.launch(model.network.requiredPermissions()) }
                     }
                 }
-                if (carMode && externalHeadunit && aaVerified) Text("Si el coche no recibe imagen: abre Android Auto → menú ⋮ → «Iniciar servidor unidad princ.» " +
-                    "(se apaga al reiniciar el teléfono o actualizar Android Auto).",
+                if (carMode && externalHeadunit && aaVerified) Text(stringResource(R.string.sonda_video_help),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TextButton(onClick = { showAdvanced = !showAdvanced }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (showAdvanced) "Ocultar opciones avanzadas ▴" else "Opciones avanzadas y diagnóstico ▾")
+                Text(stringResource(if (showAdvanced) R.string.sonda_hide_advanced else R.string.sonda_advanced))
             }
             if (showAdvanced) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (carMode && externalHeadunit && aaVerified) OutlinedButton(onClick = { model.resetAaOnboarding() },
-                modifier = Modifier.fillMaxWidth()) { Text("Mostrar de nuevo los primeros pasos de Android Auto") }
-            Text("Estado interno: $state", style = MaterialTheme.typography.titleSmall)
+                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sonda_show_android_auto_setup_again)) }
+            Text(stringResource(R.string.sonda_internal_status, state.name), style = MaterialTheme.typography.titleSmall)
             Text(connectionNotice, style = MaterialTheme.typography.bodyMedium)
             if (network.stage == NetworkStage.CONNECTED && network.mode == org.aionlink.iccoa.NetworkMode.P2P) {
-                Button(onClick = { pendingAuthExchange = true }, enabled = !authProbe.busy && !authExchange.busy) { Text("Intentar AUTH experimental") }
-                OutlinedButton(onClick = { pendingAuthProbe = true }, enabled = !authProbe.busy && !authExchange.busy) { Text("Solo comprobar puerto (sin autenticación)") }
+                Button(onClick = { pendingAuthExchange = true }, enabled = !authProbe.busy && !authExchange.busy) { Text(stringResource(R.string.sonda_try_experimental_authentication)) }
+                OutlinedButton(onClick = { pendingAuthProbe = true }, enabled = !authProbe.busy && !authExchange.busy) { Text(stringResource(R.string.sonda_check_port_without_authenticating)) }
             }
-            Text("Proyección", style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.sonda_projection), style = MaterialTheme.typography.titleLarge)
             OutlinedButton(onClick = { model.projection.quality.setCarMode(!carMode) }, enabled = !probeRunning,
                 modifier = Modifier.fillMaxWidth()) {
-                Text(if (carMode) "Modo: COCHE (panel AionLink, pantalla del teléfono apagada)" else "Modo: ESPEJO (lo que muestra el teléfono)")
+                Text(if (carMode) stringResource(R.string.sonda_mode_car_phone_screen_off) else stringResource(R.string.sonda_mode_mirror_phone_screen))
             }
             if (carMode) {
-                Text("Modo coche: el coche muestra reloj, música con controles y la indicación de Maps o Waze. Puedes apagar la pantalla del teléfono tras conectar. " +
-                    "El sonido llega por el Bluetooth del coche; si además pulsas «Preparar captura» se intenta enviar por AionLink.")
+                if (!externalHeadunit) Text(stringResource(R.string.sonda_car_mode_help))
                 OutlinedButton(onClick = {
                     if (SpecialAccess.restricted(context)) specialGuide = SpecialAccess.Kind.NOTIFICATIONS else SpecialAccess.openTarget(context, SpecialAccess.Kind.NOTIFICATIONS)
                 }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (CarInfoListener.granted(context)) "Música y navegación: acceso concedido" else "Permitir música y navegación (acceso a notificaciones)")
+                    Text(if (CarInfoListener.granted(context)) stringResource(R.string.sonda_music_and_navigation_access_granted) else stringResource(R.string.sonda_allow_music_and_navigation_notification_access))
                 }
-            } else Text("Antes de conectar, autoriza la captura de pantalla. Tras AUTH, el teléfono escucha CONTROL y RTSP; el vídeo empieza cuando el coche envíe PLAY.")
+            } else Text(stringResource(R.string.sonda_allow_screen_capture_before_connecting_video_starts))
             Button(onClick = { audioPermission.launch(android.Manifest.permission.RECORD_AUDIO) }, enabled = !probeRunning,
-                modifier = Modifier.fillMaxWidth()) { Text(if (carMode) "Preparar audio por AionLink (opcional)" else "Preparar captura de pantalla y audio") }
+                modifier = Modifier.fillMaxWidth()) { Text(if (carMode) stringResource(R.string.sonda_prepare_aionlink_audio_optional) else stringResource(R.string.sonda_prepare_screen_and_audio_capture)) }
             if (carMode) {
                 OutlinedButton(onClick = { model.projection.quality.setExternalHeadunit(!externalHeadunit) },
                     enabled = videoStream.stage != "STREAMING" && videoStream.stage != "STARTING", modifier = Modifier.fillMaxWidth()) {
-                    Text(if (externalHeadunit) "Fuente próxima conexión: Android Auto (OpenHeadunit Lite en pantalla virtual)" else "Fuente próxima conexión: panel AionLink")
+                    Text(if (externalHeadunit) stringResource(R.string.sonda_next_connection_android_auto) else stringResource(R.string.sonda_next_connection_aionlink_dashboard))
                 }
                 if (externalHeadunit) {
-                    Text("Experimental: las versiones compatibles y firmadas igual pueden compartir vídeo directamente, sin actividad en pantalla virtual. " +
-                        "Vídeo, pantalla apagada y audio aún no verificados. El táctil en este modo no está implementado.")
+                    Text(stringResource(R.string.sonda_bridge_help))
                     OutlinedButton(onClick = { model.event(model.projection.showHeadunitOnCarDisplay(context)) },
-                        modifier = Modifier.fillMaxWidth()) { Text("Reintentar Android Auto en la pantalla virtual") }
+                        modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sonda_retry_android_auto)) }
                     OutlinedButton(onClick = { if (headunitPreview) model.stopHeadunitPreview() else model.startHeadunitPreview(context) },
                         enabled = videoStream.stage != "STREAMING" && videoStream.stage != "STARTING", modifier = Modifier.fillMaxWidth()) {
-                        Text(if (headunitPreview) "Detener prueba local de Android Auto" else "Prueba local sin coche: Android Auto en pantalla virtual")
+                        Text(if (headunitPreview) stringResource(R.string.sonda_stop_local_android_auto_test) else stringResource(R.string.sonda_test_android_auto_on_the_phone))
                     }
                     if (headunitPreview) OutlinedButton(onClick = { model.testHeadunitKey() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Probar tecla del volante: siguiente pista")
+                        Text(stringResource(R.string.sonda_test_steering_wheel_button_next_track))
                     }
                 }
             }
             Text("Android Auto", style = MaterialTheme.typography.titleMedium)
             if (OpenHeadunit.installed(context)) {
-                Text("OpenHeadunit Lite muestra Android Auto en este teléfono; en modo ESPEJO, AionLink lo lleva a la pantalla del coche con táctil y sonido. " +
-                    "Necesita la pantalla encendida (usa brillo mínimo).")
+                Text(stringResource(R.string.sonda_preview_help))
                 OutlinedButton(onClick = { model.event(OpenHeadunit.startSelfMode(context)) }, enabled = !carMode,
-                    modifier = Modifier.fillMaxWidth()) { Text("Abrir Android Auto (OpenHeadunit Lite, self mode)") }
-            } else Text("Para ver Android Auto en el coche instala «OpenHeadunit Lite» (compilada desde el fork, misma firma que AionLink) y activa en Android Auto el servidor de unidad principal " +
-                "para desarrolladores. Es una app de terceros; AionLink solo la abre y comparte su pantalla.")
+                    modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sonda_open_android_auto_self_mode)) }
+            }
             OutlinedButton(onClick = { model.projection.quality.setHigh(!highQuality) }, enabled = !probeRunning,
                 modifier = Modifier.fillMaxWidth()) {
-                Text(if (highQuality) "Calidad de imagen: ALTA (resolución del coche, más nítida)" else "Calidad de imagen: COMPATIBLE (1280x720)")
+                Text(if (highQuality) stringResource(R.string.sonda_video_quality_high_car_display_resolution) else stringResource(R.string.sonda_video_quality_compatible))
             }
             if (Build.VERSION.SDK_INT >= 34) {
-                OutlinedButton(onClick = { showCaptureGuide = true }, enabled = !probeRunning, modifier = Modifier.fillMaxWidth()) { Text("Compartir una aplicación (experimental)") }
+                OutlinedButton(onClick = { showCaptureGuide = true }, enabled = !probeRunning, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sonda_share_one_app_experimental)) }
             }
             Text("Captura: ${captureObservation.stage} • visibilidad: ${captureObservation.visible?.toString() ?: "desconocida"}")
             OutlinedButton(onClick = {
                 if (SpecialAccess.restricted(context)) specialGuide = SpecialAccess.Kind.ACCESSIBILITY else SpecialAccess.openTarget(context, SpecialAccess.Kind.ACCESSIBILITY)
-            }, modifier = Modifier.fillMaxWidth()) { Text(if (TouchInjectionService.instance == null) "Táctil del coche INACTIVO: pulsa y actívalo en accesibilidad" else "Táctil del coche activo (accesibilidad)") }
+            }, modifier = Modifier.fillMaxWidth()) { Text(if (TouchInjectionService.instance == null) stringResource(R.string.sonda_car_touchscreen_is_off_enable_it_in) else stringResource(R.string.sonda_car_touchscreen_is_active)) }
             Button(onClick = { context.startActivity(Intent(context, CarLauncherActivity::class.java)) },
-                modifier = Modifier.fillMaxWidth()) { Text("Abrir lanzador y elegir mis apps") }
+                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sonda_open_launcher_and_choose_apps)) }
             OutlinedButton(onClick = { model.savings.setLauncher(!carLauncher) },
-                modifier = Modifier.fillMaxWidth()) { Text(if (carLauncher) "Lanzador al abrir AionLink en el coche: activado" else "Lanzador desactivado: solo compartir pantalla") }
+                modifier = Modifier.fillMaxWidth()) { Text(if (carLauncher) stringResource(R.string.sonda_launch_apps_when_aionlink_starts_in_the) else stringResource(R.string.sonda_launcher_off_screen_sharing_only)) }
             OutlinedButton(onClick = {
                 if (forceLandscape || model.savings.canWrite) model.savings.setLandscape(!forceLandscape)
                 else context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
                     android.net.Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }, modifier = Modifier.fillMaxWidth()) { Text(if (forceLandscape) "Horizontal al proyectar: activado" else "Horizontal al proyectar: desactivado") }
+            }, modifier = Modifier.fillMaxWidth()) { Text(if (forceLandscape) stringResource(R.string.sonda_force_landscape_while_projecting_on) else stringResource(R.string.sonda_force_landscape_while_projecting_off)) }
             OutlinedButton(onClick = {
                 if (minBrightness || model.savings.canWrite) model.savings.setEnabled(!minBrightness)
                 else context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
                     android.net.Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }, modifier = Modifier.fillMaxWidth()) { Text(if (minBrightness) "Brillo mínimo al proyectar: activado" else "Brillo mínimo al proyectar: desactivado") }
+            }, modifier = Modifier.fillMaxWidth()) { Text(if (minBrightness) stringResource(R.string.sonda_minimum_brightness_while_projecting_on) else stringResource(R.string.sonda_minimum_brightness_while_projecting_off)) }
             OutlinedButton(onClick = { if (probeRunning) model.stopDisplayProbe() else model.startDisplayProbe() },
-                modifier = Modifier.fillMaxWidth()) { Text(if (probeRunning) "Detener prueba local" else "Prueba local (sin coche): dibujo propio, hasta 11 min") }
+                modifier = Modifier.fillMaxWidth()) { Text(if (probeRunning) stringResource(R.string.sonda_stop_local_test) else stringResource(R.string.sonda_local_test_app_drawing_up_to_min)) }
             OutlinedButton(onClick = { model.startVirtualDisplayProbe() }, enabled = !probeRunning,
-                modifier = Modifier.fillMaxWidth()) { Text("Prueba local (sin coche): pantalla virtual con pantalla apagada, 12 min") }
-            Text("Pruebas de laboratorio: NO envían nada al coche. Solo miden en el teléfono si el vídeo sigue generándose con la pantalla apagada. Para ver el teléfono en el coche usa «Preparar captura de pantalla y audio» y conecta.")
-            if (probeRunning) Text("Prueba local en curso: la conexión al coche está bloqueada hasta detenerla. Apaga la pantalla con el botón de encendido, espera y después guarda el diagnóstico.")
+                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sonda_local_test_virtual_display_with_phone_screen)) }
+            Text(stringResource(R.string.sonda_lab_help))
+            if (probeRunning) Text(stringResource(R.string.sonda_lab_running))
             Text("Táctil: ${if (TouchInjectionService.instance != null) "servicio activo" else "servicio no activado"} • UIBC ${touchState.stage} • eventos ${touchState.events} • aplicados ${touchState.injected}")
             Text("CONTROL: ${controlChannel.stage} • recibidos ${controlChannel.received} • heartbeats ${controlChannel.heartbeatsReceived}/${controlChannel.heartbeatsSent}")
             Text(auxiliary)
@@ -837,64 +908,66 @@ class MainActivity : ComponentActivity() {
             Text("Audio: ${videoStream.audio} • ${videoStream.audioFrames} tramas AAC")
             Text("Canal AUTH: ${authProbe.stage} • ${authProbe.detail}")
             Text("Solicitud AUTH: ${authExchange.stage} • ${authExchange.detail}")
-            Text("Buscar receptor ICCOA", style = MaterialTheme.typography.titleLarge)
-            Button(onClick = { requestedIccoaOnly = true; if (model.discovery.hasPermissions()) model.scan() else permission.launch(model.discovery.requiredPermissions()) }, enabled = !scanning && !gattBusy, modifier = Modifier.fillMaxWidth()) { Text("Buscar ICCOA CarLink") }
-            if (scanning) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Buscando durante 15 segundos...") }
+            Text(stringResource(R.string.sonda_find_iccoa_receiver), style = MaterialTheme.typography.titleLarge)
+            Button(onClick = { requestedIccoaOnly = true; if (model.discovery.hasPermissions()) model.scan() else permission.launch(model.discovery.requiredPermissions()) }, enabled = !scanning && !gattBusy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sonda_find_iccoa_carlink)) }
+            if (scanning) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(stringResource(R.string.sonda_searching_for_seconds)) }
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Candidatos ICCOA: ${candidates.size}", style = MaterialTheme.typography.titleLarge)
-                    if (candidates.isEmpty()) Text(if (scanning) "Esperando anuncios del receptor..." else "Sin indicios ICCOA. Abre ICCOA en el coche estacionado y busca de nuevo. Si no aparece, prueba la b\u00fasqueda general.")
+                    Text(stringResource(R.string.sonda_candidate_count, candidates.size), style = MaterialTheme.typography.titleLarge)
+                    if (candidates.isEmpty()) Text(if (scanning) stringResource(R.string.sonda_waiting_for_receiver_advertisements) else stringResource(R.string.sonda_no_iccoa_receiver_found_open_iccoa_in))
                     candidates.forEach { device ->
                         Text(device.name, style = MaterialTheme.typography.titleMedium)
                         Text("${device.transport} | RSSI ${device.rssi ?: "?"} | ID ${device.id}")
-                        Text("UUID compatible observado; identidad del veh\u00edculo sin confirmar.")
+                        Text(stringResource(R.string.sonda_compatible_uuid_observed_vehicle_identity_is_unconfirmed))
                         Button(onClick = {
                             if (model.network.hasPermissions()) model.prepareConnection(device.id)
                             else { authorizedConnect = device.id to false; networkPermission.launch(model.network.requiredPermissions()) }
-                        }, enabled = !gattBusy && device.connectable != false, modifier = Modifier.fillMaxWidth()) { Text("Preparar conexi\u00f3n normal") }
-                        OutlinedButton(onClick = { pendingPeer = device.id }, enabled = !gattBusy && device.connectable != false, modifier = Modifier.fillMaxWidth()) { Text("Solo comprobar servicios BLE") }
-                        if (device.connectable == false) Text("El anuncio actual no permite conexi\u00f3n BLE.")
-                        TextButton(onClick = { pendingRead = device.id }, enabled = !gattBusy && device.connectable != false) { Text("Lectura experimental sin PIN") }
+                        }, enabled = !gattBusy && device.connectable != false, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sonda_prepare_normal_connection)) }
+                        OutlinedButton(onClick = { pendingPeer = device.id }, enabled = !gattBusy && device.connectable != false, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sonda_check_ble_services_only)) }
+                        if (device.connectable == false) Text(stringResource(R.string.sonda_the_current_advertisement_does_not_allow_ble))
+                        TextButton(onClick = { pendingRead = device.id }, enabled = !gattBusy && device.connectable != false) { Text(stringResource(R.string.sonda_experimental_read_without_a_pin)) }
                         HorizontalDivider()
                     }
                 }
             }
-            Text("Comprobaci\u00f3n BLE: ${inspection.stage}")
-            Text("Intercambio: ${negotiation.stage} | Red: ${network.stage}", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.sonda_ble_stage, inspection.stage.name))
+            Text(stringResource(R.string.sonda_ble_network, negotiation.stage.name, network.stage.name), style = MaterialTheme.typography.titleMedium)
             Text(negotiation.message)
             Text(network.message)
             if (negotiation.busy || network.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (operationBusy) Text("Espera el resultado para guardar el diagn\u00f3stico, o pulsa Detener para cancelar el intento.")
-            OutlinedButton(onClick = model::stop) { Text("Detener b\u00fasqueda / enlace") }
-            OutlinedButton(onClick = { requestedIccoaOnly = false; if (model.discovery.hasPermissions()) model.scan(false) else permission.launch(model.discovery.requiredPermissions()) }, enabled = !scanning && !gattBusy) { Text("B\u00fasqueda general Classic + BLE") }
-            TextButton(onClick = { showOthers = !showOthers }) { Text("${if (showOthers) "Ocultar" else "Mostrar"} otras observaciones (${devices.size - candidates.size})") }
+            if (operationBusy) Text(stringResource(R.string.sonda_wait_for_the_result_before_saving_diagnostics))
+            OutlinedButton(onClick = model::stop) { Text(stringResource(R.string.sonda_stop_search_or_connection)) }
+            OutlinedButton(onClick = { requestedIccoaOnly = false; if (model.discovery.hasPermissions()) model.scan(false) else permission.launch(model.discovery.requiredPermissions()) }, enabled = !scanning && !gattBusy) { Text(stringResource(R.string.sonda_general_bluetooth_classic_and_ble_scan)) }
+            TextButton(onClick = { showOthers = !showOthers }) {
+                Text(stringResource(if (showOthers) R.string.sonda_hide_others else R.string.sonda_show_others, devices.size - candidates.size))
+            }
             if (showOthers) devices.filter { it.recognizedServices.isEmpty() }.forEach { device ->
                 Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
                     Text(device.name, style = MaterialTheme.typography.titleMedium)
                     Text("${device.transport} | ID ${device.id} | RSSI ${device.rssi ?: "?"}")
-                    Text("Sin UUID ICCOA reconocido. El nombre no identifica el protocolo.")
-                    if (device.transport == "BLE") OutlinedButton(onClick = { pendingPeer = device.id }, enabled = !gattBusy && device.connectable != false) { Text("Comprobar servicios BLE") }
+                    Text(stringResource(R.string.sonda_no_iccoa_uuid))
+                    if (device.transport == "BLE") OutlinedButton(onClick = { pendingPeer = device.id }, enabled = !gattBusy && device.connectable != false) { Text(stringResource(R.string.sonda_ble_check)) }
                 } }
             }
-            OutlinedButton(enabled = !operationBusy, onClick = { if (model.captureExport()) export.launch(diagnosticFileName(context)) }) { Text("Guardar diagn\u00f3stico") }
-            Text("Conexión por cable", style = MaterialTheme.typography.titleLarge)
+            OutlinedButton(enabled = !operationBusy, onClick = { if (model.captureExport()) export.launch(diagnosticFileName(context)) }) { Text(stringResource(R.string.sonda_save_diagnostics)) }
+            Text(stringResource(R.string.sonda_wired_connection), style = MaterialTheme.typography.titleLarge)
             Text("USB: ${cable.stage} • Accesorios AOA: ${cable.accessories.size}")
             Text("Alimentación reportada USB: ${cable.usbPower} • Dispositivos modo host: ${cable.hostDevices}")
-            OutlinedButton(onClick = model.usb::refresh) { Text("Actualizar USB") }
-            if (cable.accessories.isEmpty()) Text("Esperando accesorio AOA. Cargar el teléfono o tener ADB por cable no demuestra un enlace ICCOA; el receptor debe iniciar el modo accesorio.")
+            OutlinedButton(onClick = model.usb::refresh) { Text(stringResource(R.string.sonda_refresh_usb)) }
+            if (cable.accessories.isEmpty()) Text(stringResource(R.string.sonda_usb_wait))
             cable.accessories.forEach { accessory ->
                 Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
                     Text(accessory.label)
                     Text("ID temporal ${accessory.id} • Permiso: ${accessory.permission}")
-                    OutlinedButton(onClick = { pendingUsb = accessory.id to false }, enabled = !cable.busy) { Text("Abrir USB y observar") }
-                    if (accessory.observedIccoa) OutlinedButton(onClick = { pendingUsb = accessory.id to true }, enabled = !cable.busy) { Text("Iniciar canales USB (experimental)") }
+                    OutlinedButton(onClick = { pendingUsb = accessory.id to false }, enabled = !cable.busy) { Text(stringResource(R.string.sonda_open_usb_and_observe)) }
+                    if (accessory.observedIccoa) OutlinedButton(onClick = { pendingUsb = accessory.id to true }, enabled = !cable.busy) { Text(stringResource(R.string.sonda_start_usb_channels_experimental)) }
                 } }
             }
-            if (cable.busy) OutlinedButton(onClick = { model.usb.stop("Cancelado por el usuario") }) { Text("Cerrar USB") }
+            if (cable.busy) OutlinedButton(onClick = { model.usb.stop("Cancelado por el usuario") }) { Text(stringResource(R.string.sonda_close_usb)) }
             Text("USB: ${cable.bytesRead} bytes recibidos; ${cable.frames} frames; ${cable.requestsSent} solicitudes enviadas")
             cable.message?.let { Text(it) }
-            Text("Conexión ICCOA", style = MaterialTheme.typography.titleLarge)
-            Text("Enlace GATT: ${inspection.stage}")
+            Text(stringResource(R.string.sonda_iccoa_connection), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.sonda_gatt_stage, inspection.stage.name))
             if (inspection.stage == GattStage.INSPECTED) {
                 Text("Enlace BLE comprobado y cerrado. Servicios: ${inspection.serviceCount}. UnionShare presente: ${inspection.unionSharePresent}.")
                 inspection.knownCharacteristics.forEach { Text("${it.uuid} • propiedades ${it.properties}", style = MaterialTheme.typography.bodySmall) }
@@ -903,9 +976,12 @@ class MainActivity : ComponentActivity() {
             inspection.error?.let { Text(it) }
             Text("Objetivo: interfaz propia sobre ICCOA. Puente Android Auto y Huawei Car sin implementar; CarbitLink no identificado en este vehículo.")
             Text("Perfil de investigación: ${VehicleProfiles.aionI60.brand} ${VehicleProfiles.aionI60.model} — NOT YET VERIFIED")
-            Text("Diagnóstico", style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.sonda_diagnostics), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.sonda_journal_help))
             Text("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nPermisos concedidos: ${model.discovery.hasPermissions()}\nTransporte: descubrimiento Classic/BLE; sin canal de sesión")
-            OutlinedButton(enabled = !operationBusy, onClick = { if (model.captureExport()) export.launch(diagnosticFileName(context)) }) { Text("Exportar diagnóstico anonimizado") }
+            OutlinedButton(enabled = !operationBusy, onClick = { if (model.captureExport()) export.launch(diagnosticFileName(context)) }) {
+                Text(stringResource(R.string.sonda_export))
+            }
             events.takeLast(20).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }

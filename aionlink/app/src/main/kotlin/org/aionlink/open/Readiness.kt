@@ -47,30 +47,30 @@ object PhoneReadiness {
             actions.activity.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
 
-        add(SetupItem("Bluetooth y dispositivos cercanos", "Permiso para encontrar el coche y crear su red Wi-Fi Direct",
-            linkPermissions, "Permitir", { requestLinkPermissions() }))
+        add(SetupItem(context.getString(R.string.sonda_bluetooth_and_nearby_devices), context.getString(R.string.sonda_allows_the_app_to_find_the_car),
+            linkPermissions, context.getString(R.string.sonda_allow), { requestLinkPermissions() }))
 
         val bluetooth = context.getSystemService(BluetoothManager::class.java)?.adapter
-        add(SetupItem("Bluetooth encendido", if (bluetooth == null) "Este teléfono no tiene Bluetooth" else "El coche se encuentra por Bluetooth",
-            bluetooth?.isEnabled == true, "Encender", { open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }))
+        add(SetupItem(context.getString(R.string.sonda_bluetooth_is_on), if (bluetooth == null) context.getString(R.string.sonda_this_phone_does_not_support_bluetooth) else context.getString(R.string.sonda_aionsonda_finds_the_car_over_bluetooth),
+            bluetooth?.isEnabled == true, context.getString(R.string.sonda_turn_on), { open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }))
 
         val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
-        add(SetupItem("Wi-Fi encendido", "La imagen viaja por Wi-Fi Direct; no hace falta conectarse a ninguna red",
-            wifi?.isWifiEnabled == true, "Encender", { open(Intent(Settings.Panel.ACTION_WIFI)) }))
+        add(SetupItem(context.getString(R.string.sonda_wi_fi_is_on), context.getString(R.string.sonda_video_uses_wi_fi_direct_leave_wi),
+            wifi?.isWifiEnabled == true, context.getString(R.string.sonda_turn_on), { open(Intent(Settings.Panel.ACTION_WIFI)) }))
 
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
             val location = context.getSystemService(LocationManager::class.java)
-            add(SetupItem("Ubicación activada", "En Android 10 a 12 la búsqueda Bluetooth necesita la ubicación encendida",
-                location?.isLocationEnabled == true, "Activar", { open(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }))
+            add(SetupItem(context.getString(R.string.sonda_location_is_on), context.getString(R.string.sonda_bluetooth_discovery_on_android_requires_location),
+                location?.isLocationEnabled == true, context.getString(R.string.sonda_readiness_enable), { open(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }))
         }
 
         if (carMode && androidAuto) {
-            add(SetupItem("Android Auto instalado", "Necesario para mostrar Android Auto en el coche",
-                installed(context, ANDROID_AUTO), "Instalar", {
+            add(SetupItem(context.getString(R.string.sonda_android_auto_installed), context.getString(R.string.sonda_required_to_display_android_auto_in_the),
+                installed(context, ANDROID_AUTO), context.getString(R.string.sonda_install), {
                 open(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$ANDROID_AUTO")))
             }))
-            add(SetupItem("Acceso a notificaciones", "Para saber si el servidor de Android Auto está encendido (y mostrar música y ruta)",
-                CarInfoListener.granted(context), "Permitir", { actions.special(SpecialAccess.Kind.NOTIFICATIONS) }))
+            add(SetupItem(context.getString(R.string.sonda_notification_access), context.getString(R.string.sonda_detects_the_android_auto_server_and_shows),
+                CarInfoListener.granted(context), context.getString(R.string.sonda_allow), { actions.special(SpecialAccess.Kind.NOTIFICATIONS) }))
             ReceiverHost.checks?.invoke(context)?.forEach { check ->
                 add(SetupItem(check.title, check.detail, check.done, check.actionLabel,
                     check.onAction?.let { act -> { act(actions) } }, check.required))
@@ -83,25 +83,25 @@ object PhoneReadiness {
         val touchEnabled = (Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: "")
             .split(':').any { it.equals("${context.packageName}/${TouchInjectionService::class.java.name}", ignoreCase = true) }
         val touchRunning = TouchInjectionService.instance != null
-        add(SetupItem("Táctil del coche", when {
-                touchEnabled && !touchRunning -> "Activado pero detenido por Android (pasa al actualizar la app): desactívalo y vuelve a activarlo en Accesibilidad"
-                carMode && androidAuto -> "Opcional con Android Auto. Para los otros modos: Accesibilidad → «AionSonda: táctil del coche»"
-                else -> "Accesibilidad → «AionSonda: táctil del coche», para tocar la pantalla del coche"
-            }, touchRunning, if (touchEnabled) "Reactivar" else "Activar",
+        add(SetupItem(context.getString(R.string.sonda_car_touchscreen), when {
+                touchEnabled && !touchRunning -> context.getString(R.string.sonda_android_stopped_the_service_turn_it_off)
+                carMode && androidAuto -> context.getString(R.string.sonda_optional_for_android_auto_for_other_modes)
+                else -> context.getString(R.string.sonda_enable_aionsonda_car_touchscreen_in_accessibility_to)
+            }, touchRunning, if (touchEnabled) context.getString(R.string.sonda_enable_again) else context.getString(R.string.sonda_readiness_enable),
             { actions.special(SpecialAccess.Kind.ACCESSIBILITY) }, required = !(carMode && androidAuto)))
 
-        if (carMode && !androidAuto) add(SetupItem("Música y navegación", "Acceso a notificaciones para mostrar la canción y la ruta en el panel",
-            CarInfoListener.granted(context), "Permitir", { actions.special(SpecialAccess.Kind.NOTIFICATIONS) }, required = false))
+        if (carMode && !androidAuto) add(SetupItem(context.getString(R.string.sonda_music_and_navigation), context.getString(R.string.sonda_notification_access_shows_the_current_song_and),
+            CarInfoListener.granted(context), context.getString(R.string.sonda_allow), { actions.special(SpecialAccess.Kind.NOTIFICATIONS) }, required = false))
 
         if (Build.VERSION.SDK_INT >= 33) {
             val granted = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            add(SetupItem("Notificaciones", "Muestra que la conexión sigue activa y permite detenerla",
-                granted, "Permitir", { actions.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) }, required = false))
+            add(SetupItem(context.getString(R.string.sonda_notifications), context.getString(R.string.sonda_shows_the_active_connection_and_lets_you),
+                granted, context.getString(R.string.sonda_allow), { actions.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) }, required = false))
         }
 
         val power = context.getSystemService(PowerManager::class.java)
-        add(SetupItem("Sin restricción de batería", "Evita que el teléfono corte la conexión con la pantalla apagada (importante en Xiaomi/Redmi)",
-            power?.isIgnoringBatteryOptimizations(context.packageName) == true, "Quitar", {
+        add(SetupItem(context.getString(R.string.sonda_unrestricted_battery_use), context.getString(R.string.sonda_helps_keep_the_connection_active_with_the),
+            power?.isIgnoringBatteryOptimizations(context.packageName) == true, context.getString(R.string.sonda_remove_restriction), {
                 @Suppress("BatteryLife")
                 val request = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
                 try { actions.activity.startActivity(request) } catch (_: RuntimeException) { open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }

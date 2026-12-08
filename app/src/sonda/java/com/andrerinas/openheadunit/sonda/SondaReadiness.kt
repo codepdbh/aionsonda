@@ -15,6 +15,7 @@ import com.andrerinas.openheadunit.utils.AppPermissions
 import com.andrerinas.openheadunit.utils.Settings
 import org.aionlink.open.CarInfoListener
 import org.aionlink.open.ReceiverHost
+import org.aionlink.open.R as AionStrings
 
 /**
  * The built-in Android Auto receiver's part of AionLink's "Antes de conectar" list. In the two-app setup the Lite
@@ -25,8 +26,9 @@ object SondaReadiness {
 
     fun checks(context: Context): List<ReceiverHost.Check> = buildList {
         val settings = Settings(context)
-        add(ReceiverHost.Check("Aviso de seguridad de Android Auto", "Léelo y acéptalo una vez; usa Android Auto solo con el coche estacionado o de forma segura",
-            settings.hasAcceptedDisclaimer, required = true, actionLabel = "Leer") { actions ->
+        add(ReceiverHost.Check(context.getString(AionStrings.string.sonda_receiver_safety_title),
+            context.getString(AionStrings.string.sonda_receiver_safety_detail),
+            settings.hasAcceptedDisclaimer, required = true, actionLabel = context.getString(AionStrings.string.sonda_receiver_safety_read)) { actions ->
             AlertDialog.Builder(actions.activity)
                 .setTitle(R.string.disclaimer_header)
                 .setMessage(HtmlCompat.fromHtml(context.getString(R.string.disclaimer_text), HtmlCompat.FROM_HTML_MODE_COMPACT))
@@ -36,19 +38,21 @@ object SondaReadiness {
         })
 
         val missing = AppPermissions.missingNormalPermissions(context)
-        add(ReceiverHost.Check("Permisos de Android Auto", if (missing.isEmpty()) "Concedidos"
-            else "Faltan: " + missing.map(::describe).distinct().joinToString(", ") + ". Sin ellos no funcionan la voz o el GPS",
-            missing.isEmpty(), required = false, actionLabel = "Permitir") { actions -> actions.requestPermissions(missing.toTypedArray()) })
+        add(ReceiverHost.Check(context.getString(AionStrings.string.sonda_receiver_permissions),
+            if (missing.isEmpty()) context.getString(AionStrings.string.sonda_receiver_permissions_granted)
+            else context.getString(AionStrings.string.sonda_receiver_permissions_missing,
+                missing.map { describe(context, it) }.distinct().joinToString(", ")),
+            missing.isEmpty(), required = false, actionLabel = context.getString(AionStrings.string.sonda_allow)) { actions ->
+            actions.requestPermissions(missing.toTypedArray())
+        })
 
         val server = serverOn()
-        add(ReceiverHost.Check("Servidor de unidad principal de Android Auto",
-            when (server) {
-                false -> if (stuckNow())
-                    "Bloqueado: no respondió en el último intento. Android Auto → menú ⋮ → «Detener serv. unidad principal» y luego «Iniciar servidor unidad princ.»"
-                else "Apagado: Android Auto → menú ⋮ → «Iniciar servidor unidad princ.». Se apaga al reiniciar el teléfono o actualizar Android Auto"
-                true -> "Encendido"
-                null -> "Sin acceso a notificaciones no se puede saber hasta conectar. Se apaga al reiniciar el teléfono o actualizar Android Auto"
-            }, server != false, required = true, actionLabel = "Abrir Android Auto") { actions -> openAndroidAuto(actions.activity) }
+        add(ReceiverHost.Check(context.getString(AionStrings.string.sonda_receiver_server),
+            context.getString(when (server) {
+                false -> if (stuckNow()) AionStrings.string.sonda_receiver_stuck else AionStrings.string.sonda_receiver_off
+                true -> AionStrings.string.sonda_receiver_on
+                null -> AionStrings.string.sonda_receiver_unknown
+            }), server != false, required = true, actionLabel = context.getString(AionStrings.string.sonda_open_aa)) { actions -> openAndroidAuto(actions.activity) }
         )
     }
 
@@ -76,13 +80,13 @@ object SondaReadiness {
         try { intent?.let { activity.startActivity(it) } } catch (_: RuntimeException) { }
     }
 
-    private fun describe(permission: String) = when (permission) {
-        Manifest.permission.RECORD_AUDIO -> "micrófono"
-        Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION -> "ubicación"
-        Manifest.permission.POST_NOTIFICATIONS -> "notificaciones"
-        Manifest.permission.WRITE_EXTERNAL_STORAGE -> "almacenamiento"
-        else -> "Bluetooth y dispositivos cercanos"
-    }
+    private fun describe(context: Context, permission: String) = context.getString(when (permission) {
+        Manifest.permission.RECORD_AUDIO -> AionStrings.string.sonda_receiver_mic
+        Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION -> AionStrings.string.sonda_receiver_location
+        Manifest.permission.POST_NOTIFICATIONS -> AionStrings.string.sonda_receiver_notifications
+        Manifest.permission.WRITE_EXTERNAL_STORAGE -> AionStrings.string.sonda_receiver_storage
+        else -> AionStrings.string.sonda_receiver_bluetooth
+    })
 }
 
 /** Registers [SondaReadiness] with AionLink before any screen opens. Not exported; serves no data. */

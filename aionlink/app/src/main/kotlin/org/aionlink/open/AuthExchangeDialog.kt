@@ -1,5 +1,6 @@
 package org.aionlink.open
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -15,16 +16,16 @@ fun AuthExchangeDialog(onSubmit: (String) -> Unit, onDismiss: () -> Unit) {
     fun cancel() { pin = ""; onDismiss() }
     AlertDialog(
         onDismissRequest = ::cancel,
-        title = { Text("Solicitud AUTH experimental") },
+        title = { Text(stringResource(R.string.sonda_experimental_authentication_request)) },
         text = { Column {
-            Text("Con tu vehículo estacionado, introduce de nuevo el código actual. Se enviará una solicitud experimental, se comprobará la respuesta y, si es válida, se enviará la confirmación AUTH observada. Puede fallar o desconectar el receptor. Aún no hay proyección.")
+            Text(stringResource(R.string.sonda_with_your_vehicle_parked_enter_the_current))
             OutlinedTextField(value = pin, onValueChange = { pin = it.filter { c -> c in '0'..'9' }.take(6) },
-                label = { Text("Código del vehículo") }, singleLine = true, modifier = Modifier.testTag("auth-exchange-pin"),
+                label = { Text(stringResource(R.string.sonda_vehicle_code)) }, singleLine = true, modifier = Modifier.testTag("auth-exchange-pin"),
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
         } },
         confirmButton = { TextButton(enabled = pin.length == 6, modifier = Modifier.testTag("auth-exchange-send"), onClick = {
             val submitted = pin; pin = ""; onSubmit(submitted)
-        }) { Text("Enviar solicitud experimental") } },
-        dismissButton = { TextButton(onClick = ::cancel) { Text("Cancelar") } }
+        }) { Text(stringResource(R.string.sonda_send_experimental_request)) } },
+        dismissButton = { TextButton(onClick = ::cancel) { Text(stringResource(R.string.sonda_authexchangedialog_cancel)) } }
     )
 }

@@ -157,8 +157,7 @@ and the part that talks to the car is internal: no second app, no shared signatu
 **Steps:**
 1. Get the AionSonda APK (from [Releases](../../releases) once a version is published, or build it as
    shown below) and open it to install. If Android asks, allow installing apps from that source.
-2. Open **AionSonda**. The **«Antes de conectar»** (*before connecting*) list tells you what to turn on, with a button for
-   each item.
+2. Open **AionSonda** and choose **English** or **Español**. The **Before connecting** list shows what to turn on. You can change the language from the home screen.
 
 > It installs alongside other versions (AionLink Sonda, OpenHeadunit Lite) without replacing them.
 
@@ -212,9 +211,7 @@ the work. No flashing, no root, no CAN bus writes.
 <details>
 <summary><strong>My car is a different model or won't connect</strong></summary>
 
-In AionSonda, go to «Opciones avanzadas y diagnóstico» → **«Exportar diagnóstico anonimizado»** (*export anonymized diagnostic*) right
-after trying to connect, **without closing the app**, and share it in an *issue*. The diagnostic
-doesn't include names, MAC addresses, passwords or the car's code.
+Go to **Advanced options and diagnostics → Export anonymized diagnostics**. The export includes the last recorded attempt even after reopening AionSonda. Export before starting another attempt if you want to keep the earlier one. The diagnostic omits device names, MAC addresses, passwords and the car's code.
 </details>
 
 ## 🗂️ Project structure
@@ -387,7 +384,7 @@ habla con el coche es interno, así que no hay segundas apps ni firmas compartid
 1. Consigue el APK de AionSonda (en [Releases](../../releases) cuando haya una versión publicada, o
    compílalo como se indica más abajo) y ábrelo para instalarlo. Si Android lo pide, permite
    instalar apps de esa fuente.
-2. Abre **AionSonda**. La lista **«Antes de conectar»** te dirá qué activar, con un botón para cada cosa.
+2. Abre **AionSonda** y elige **Español** o **English**. La lista **«Antes de conectar»** muestra qué activar. Puedes cambiar el idioma desde la pantalla principal.
 
 > Se instala junto a otras versiones (AionLink Sonda, OpenHeadunit Lite) sin reemplazarlas.
 
@@ -443,9 +440,7 @@ el teléfono. No hay flasheo, ni root, ni escritura en el bus CAN.
 <details>
 <summary><strong>Mi coche es otro modelo o no conecta</strong></summary>
 
-En AionSonda, ve a «Opciones avanzadas y diagnóstico» → **«Exportar diagnóstico anonimizado»** justo
-después de intentar conectar, **sin cerrar la app**, y compártelo en un *issue*. El diagnóstico no
-incluye nombres, direcciones MAC, contraseñas ni el código del coche.
+Ve a **«Opciones avanzadas y diagnóstico» → «Exportar diagnóstico anonimizado»**. El archivo incluye el último intento guardado incluso después de volver a abrir AionSonda. Si quieres conservar un intento, expórtalo antes de empezar otro. El diagnóstico omite nombres de dispositivos, direcciones MAC, contraseñas y el código del coche.
 </details>
 
 ## 🗂️ Estructura del proyecto
