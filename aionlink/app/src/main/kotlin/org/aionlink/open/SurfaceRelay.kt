@@ -24,7 +24,13 @@ import java.util.concurrent.atomic.AtomicLong
  * monotonic presentation times. The producer's frame fills the whole output (independent X/Y scale), matching the
  * proportional touch mapping used by the bridge.
  */
-class SurfaceRelay(private val output: Surface, private val width: Int, private val height: Int) : AutoCloseable {
+class SurfaceRelay(
+    private val output: Surface,
+    private val width: Int,
+    private val height: Int,
+    private val onFirstContent: () -> Unit = {},
+    private val onError: (String) -> Unit = {},
+) : AutoCloseable {
     private val thread = HandlerThread("AionLink-relay").apply { start() }
     private val handler = Handler(thread.looper)
     private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
@@ -36,11 +42,28 @@ class SurfaceRelay(private val output: Surface, private val width: Int, private 
     private val matrix = FloatArray(16)
     private val drawn = AtomicLong()
     @Volatile private var closed = false
+    @Volatile private var firstContentUs = Long.MAX_VALUE
 
     /** Surface to hand to the producer. Valid after construction. */
     lateinit var input: Surface
         private set
     val framesDrawn get() = drawn.get()
+
+    fun isContentFrame(ptsUs: Long) = ptsUs >= firstContentUs
+
+    /** Only used during car projection. The local Android Auto check still requires actual content. */
+    fun startWaitingFrames() {
+        val end = android.os.SystemClock.uptimeMillis() + 20_000
+        handler.post(object : Runnable {
+            override fun run() {
+                if (closed || framesDrawn != 0L || android.os.SystemClock.uptimeMillis() >= end) return
+                GLES20.glViewport(0, 0, width, height)
+                GLES20.glClearColor(0.04f, 0.06f, 0.09f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                if (swap(System.nanoTime())) handler.postDelayed(this, 200)
+            }
+        })
+    }
 
     /** Draw one of every [frameDivisor] producer frames (1 = all); the others are consumed and dropped. Thermal relief. */
     @Volatile var frameDivisor = 1
@@ -79,7 +102,11 @@ class SurfaceRelay(private val output: Surface, private val width: Int, private 
         val surfaceTexture = SurfaceTexture(texture)
         // The producer may choose its own buffer size; this is only the default before it does.
         surfaceTexture.setDefaultBufferSize(width, height)
-        surfaceTexture.setOnFrameAvailableListener({ draw() }, handler)
+        surfaceTexture.setOnFrameAvailableListener({
+            try { draw() } catch (error: RuntimeException) {
+                if (!closed) onError("GL_RELAY_${error.javaClass.simpleName}")
+            }
+        }, handler)
         texture2 = surfaceTexture
         input = Surface(surfaceTexture)
     }
@@ -100,9 +127,19 @@ class SurfaceRelay(private val output: Surface, private val width: Int, private 
         GLES20.glVertexAttribPointer(position, 2, GLES20.GL_FLOAT, false, 0, QUAD)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         // Monotonic encoder timestamps, independent of the producer's stream clock.
-        EGLExt.eglPresentationTimeANDROID(display, eglSurface, System.nanoTime())
-        EGL14.eglSwapBuffers(display, eglSurface)
-        drawn.incrementAndGet()
+        val timestamp = System.nanoTime()
+        if (framesDrawn == 0L) {
+            onFirstContent()
+            firstContentUs = timestamp / 1000
+        }
+        if (swap(timestamp)) drawn.incrementAndGet()
+    }
+
+    private fun swap(timestamp: Long): Boolean {
+        if (EGLExt.eglPresentationTimeANDROID(display, eglSurface, timestamp) &&
+            EGL14.eglSwapBuffers(display, eglSurface)) return true
+        if (!closed) onError("GL_RELAY_EGL_${EGL14.eglGetError().toString(16)}")
+        return false
     }
 
     private fun buildProgram(): Int {

@@ -6,6 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BleLinkFactsTest {
+    @Test fun remoteCloseBeforeWriteConfirmationDoesNotTriggerBandChange() {
+        assertEquals(ClientInfoFailure.WRITE_UNCONFIRMED, BleLinkFacts.clientInfoDisconnect(0x13, writeConfirmed = false))
+        assertEquals(ClientInfoFailure.WRITE_UNCONFIRMED, BleLinkFacts.clientInfoDisconnect(133, writeConfirmed = false))
+    }
+
+    @Test fun onlyRemoteCloseAfterConfirmedWriteTriggersBandChange() {
+        assertEquals(ClientInfoFailure.REMOTE_CLOSED_AFTER_WRITE, BleLinkFacts.clientInfoDisconnect(0x13, writeConfirmed = true))
+        listOf(0, 8, 0x16, 133).forEach { status ->
+            assertEquals(ClientInfoFailure.LINK_LOST_AFTER_WRITE, BleLinkFacts.clientInfoDisconnect(status, writeConfirmed = true))
+        }
+    }
+
     @Test fun bondMismatchCodes() {
         listOf(5, 6, 34, 61).forEach { assertTrue(BleLinkFacts.bondMismatch(it)) }
         listOf(0, 8, 19, 22, 133).forEach { assertFalse(BleLinkFacts.bondMismatch(it)) }

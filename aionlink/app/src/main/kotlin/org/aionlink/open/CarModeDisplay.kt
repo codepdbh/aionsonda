@@ -77,7 +77,13 @@ class CarModeDisplay(
             watchThermal()
             // In direct mode the other app is the sole producer for the encoder's Surface.
             // External content: the producer draws into a GL relay that rescales into the encoder surface.
-            if (externalContent) { relay = SurfaceRelay(input, width, height); return }
+            if (externalContent) {
+                relay = SurfaceRelay(input, width, height, onFirstContent = {
+                    // The previous encoded frame may be the waiting screen. Refresh the car's decoder at handoff.
+                    try { requestKeyframe() } catch (_: IllegalStateException) { }
+                }, onError = onError)
+                return
+            }
             val virtual = context.getSystemService(DisplayManager::class.java).createVirtualDisplay(
                 "AionLink-car", width, height, DENSITY, input,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
@@ -106,6 +112,10 @@ class CarModeDisplay(
     fun externalDisplayId(): Int? = if (externalContent) display?.display?.displayId else null
 
     fun externalInputSurface(): Surface? = if (externalContent) relay?.input else null
+
+    fun startWaitingFrames() { relay?.startWaitingFrames() }
+
+    fun isExternalContentFrame(ptsUs: Long) = relay?.isContentFrame(ptsUs) == true
 
     /** Frames the GL relay passed to the encoder (external content only). */
     val relayedFrames: Long get() = relay?.framesDrawn ?: 0

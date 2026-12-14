@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.WindowManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +26,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicLong
 
 data class StreamStatus(val stage: String = "IDLE", val detail: String = "", val accessUnits: Long = 0,
                         val datagrams: Long = 0, val audioFrames: Long = 0, val audio: String = "IDLE",
@@ -51,6 +53,7 @@ class ProjectionSession(private val context: Context, private val savings: Phone
     val rtsp = mutableRtsp.asStateFlow()
     private val mutableStream = MutableStateFlow(StreamStatus())
     val stream = mutableStream.asStateFlow()
+    private val streamGeneration = AtomicLong()
     private val mutableTouch = MutableStateFlow(TouchStatus())
     val touch = mutableTouch.asStateFlow()
     private val main = Handler(Looper.getMainLooper())
@@ -236,6 +239,7 @@ class ProjectionSession(private val context: Context, private val savings: Phone
     }
 
     private fun play(play: WfdPlay) {
+        val generation = streamGeneration.incrementAndGet()
         val carMode = quality.carMode.value
         val externalHeadunit = carMode && quality.externalHeadunit.value
         // Car mode only needs a projection for optional audio capture; mirroring needs it for the image.
@@ -273,7 +277,9 @@ class ProjectionSession(private val context: Context, private val savings: Phone
                 else -> "LPCM_NO_IMPLEMENTADO"
             }
             var last = 0L
-            val startedAt = System.currentTimeMillis()
+            val startedAt = SystemClock.elapsedRealtime()
+            var firstFrame = true
+            var firstAndroidAutoFrame = externalHeadunit
             slowWrites = 0
             val requested = WfdFormats.encodeTarget(play.mode, play.carDisplay, quality.high.value)
             val target = if (requested.source == "CEA" || ScreenEncoder.supports(requested.width, requested.height, requested.fps)) requested
@@ -284,42 +290,61 @@ class ProjectionSession(private val context: Context, private val savings: Phone
                 if (externalHeadunit) "fuente=OPEN_HEADUNIT_EXPERIMENTAL" else if (carMode) "fuente=MODO_COCHE" else "fuente=ESPEJO"
             // Touch coordinates arrive in the frame the car displays, which is the encoded frame.
             videoWidth = target.width; videoHeight = target.height
-            fun report() {
-                val now = System.currentTimeMillis()
-                if (now - last > 1000) {
+            fun sendVideo(unit: ByteArray, ptsUs: Long, key: Boolean, showingContent: Boolean) {
+                if (streamGeneration.get() != generation) return
+                streamer.onAccessUnit(unit, ptsUs, key)
+                if (streamGeneration.get() != generation) return
+                val now = SystemClock.elapsedRealtime()
+                val firstContent = firstAndroidAutoFrame && showingContent
+                if (firstFrame || firstContent || now - last > 1000) {
                     last = now
-                    mutableStream.value = StreamStatus("STREAMING", label,
+                    val stage = if (showingContent) "STREAMING" else "STARTING"
+                    mutableStream.value = StreamStatus(stage, label,
                         streamer.accessUnits, streamer.datagramsSent, streamer.audioFrames, mutableStream.value.audio,
                         streamer.accessUnits * 1000 / (now - startedAt).coerceAtLeast(1), slowWrites)
                 }
+                if (firstFrame) {
+                    firstFrame = false
+                    val kind = if (showingContent) "contenido" else "pantalla de espera"
+                    event("Primer H.264 entregado al transporte: $kind; ${now - startedAt} ms; cuadro clave=$key")
+                }
+                if (firstContent) {
+                    firstAndroidAutoFrame = false
+                    event("Primer cuadro de Android Auto entregado al transporte: ${now - startedAt} ms; cuadro clave=$key")
+                }
             }
+            mutableStream.value = StreamStatus("STARTING", label, audio = audioState)
             if (carMode) {
                 CarModeService.start(context)
                 main.post {
+                    if (streamGeneration.get() != generation) return@post
                     try {
-                        CarModeDisplay(context, target.width, target.height, target.fps, carBitrate, onAccessUnit = { unit, ptsUs, key ->
-                            streamer.onAccessUnit(unit, ptsUs, key); report()
-                        }, onError = { error -> main.post { stopStream(error) } }, externalContent = externalHeadunit,
-                            onNote = { note -> event(note) }).also { car ->
-                            carDisplay = car; car.start()
-                            car.externalInputSurface()?.let { surface ->
-                                val sound = if (audioFromBridge) startBridgeAudio(streamer) else null
-                                HeadunitSurfaceBridge(context, surface, sound) { result -> event("OpenHeadunit Lite: $result") }
-                                    .also { bridge -> headunitBridge = bridge; usedHeadunit = true; bridge.start() }
-                            }
+                        lateinit var car: CarModeDisplay
+                        car = CarModeDisplay(context, target.width, target.height, target.fps, carBitrate,
+                            onAccessUnit = { unit, ptsUs, key ->
+                                sendVideo(unit, ptsUs, key, !externalHeadunit || car.isExternalContentFrame(ptsUs))
+                            }, onError = { error -> main.post {
+                                if (streamGeneration.get() == generation) stopStream(error)
+                            } }, externalContent = externalHeadunit, onNote = event)
+                        carDisplay = car
+                        car.start()
+                        car.externalInputSurface()?.let { surface ->
+                            car.startWaitingFrames()
+                            val sound = if (audioFromBridge) startBridgeAudio(streamer) else null
+                            HeadunitSurfaceBridge(context, surface, sound) { result -> event("Receptor Android Auto: $result") }
+                                .also { bridge -> headunitBridge = bridge; usedHeadunit = true; bridge.start() }
                         }
                     } catch (error: Exception) { stopStream("CAR_START_${error.javaClass.simpleName}") }
                 }
             } else ScreenEncoder(granted!!, target.width, target.height, target.fps, target.bitrate, onAccessUnit = { unit, ptsUs, key ->
-                streamer.onAccessUnit(unit, ptsUs, key); report()
+                sendVideo(unit, ptsUs, key, showingContent = true)
             }, onError = { error -> stopStream(error) }).also { encoder = it; it.start(context.resources.displayMetrics.densityDpi) }
-            mutableStream.value = StreamStatus("STARTING", label, audio = audioState)
             if (withAudio && !audioFromBridge) try {
                 AudioCapture(granted!!, { frame, ptsUs -> streamer.onAudioFrame(frame, ptsUs) }, { error ->
                     mutableStream.value = mutableStream.value.copy(audio = error); event("Audio detenido: $error")
                 }, onLevel = { level -> logAudioLevel(level) }).also { audioCapture = it; it.start() }
             } catch (error: Exception) { mutableStream.value = mutableStream.value.copy(audio = "START_${error.javaClass.simpleName}") }
-            event("Vídeo iniciado hacia el receptor: $label; M4=${play.mode.width}x${play.mode.height}p${play.mode.fps}; " +
+            event("Arranque de vídeo hacia el receptor: $label; M4=${play.mode.width}x${play.mode.height}p${play.mode.fps}; " +
                 "pantalla del coche=${play.carDisplay?.let { "${it.width}x${it.height}@${it.fps}" } ?: "no informada"}; audio=$audioState; táctil=${play.uibc}")
             if (!carMode) savings.onStreamStarted { streamer.accessUnits }
         } catch (error: Exception) { stopStream("START_${error.javaClass.simpleName}") }
@@ -364,6 +389,7 @@ class ProjectionSession(private val context: Context, private val savings: Phone
     }
 
     private fun stopStream(reason: String) {
+        streamGeneration.incrementAndGet()
         main.post { TouchInjectionService.instance?.hideCarButtons() }
         savings.onStreamStopped()
         audioCapture?.close(); audioCapture = null
@@ -380,7 +406,8 @@ class ProjectionSession(private val context: Context, private val savings: Phone
         datagrams?.close(); datagrams = null
         if (mutableStream.value.stage != "IDLE") {
             mutableStream.value = mutableStream.value.copy(stage = "STOPPED", detail = reason)
-            event("Vídeo detenido: $reason")
+            val status = mutableStream.value
+            event("Vídeo detenido: $reason; H264=${status.accessUnits}; RTP=${status.datagrams}; AAC=${status.audioFrames}")
         }
     }
 

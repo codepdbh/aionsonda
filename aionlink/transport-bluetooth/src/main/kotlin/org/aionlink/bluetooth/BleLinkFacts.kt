@@ -1,10 +1,22 @@
 package org.aionlink.bluetooth
 
+enum class ClientInfoFailure {
+    WRITE_UNCONFIRMED, REMOTE_CLOSED_AFTER_WRITE, LINK_LOST_AFTER_WRITE, SERVER_INFO_TIMEOUT
+}
+
 /**
  * Plain-language facts about a BLE link for the diagnostic and the owner. Pure functions so they can be tested
  * without Android; no names, addresses or payloads.
  */
 object BleLinkFacts {
+    private const val REMOTE_USER_TERMINATED = 0x13
+
+    fun clientInfoDisconnect(status: Int, writeConfirmed: Boolean) = when {
+        !writeConfirmed -> ClientInfoFailure.WRITE_UNCONFIRMED
+        status == REMOTE_USER_TERMINATED -> ClientInfoFailure.REMOTE_CLOSED_AFTER_WRITE
+        else -> ClientInfoFailure.LINK_LOST_AFTER_WRITE
+    }
+
     /** Known factory ICCOA/CarLink clients built into some phones. A second client may keep the car's link busy. */
     val OEM_CARLINK = listOf("com.miui.carlink", "com.samsung.android.carlink", "com.heytap.opluscarlink")
 
@@ -22,7 +34,7 @@ object BleLinkFacts {
         5 -> "autenticación fallida (0x05)"
         6 -> "el coche no reconoce la clave del vínculo guardado (0x06)"
         8 -> "el coche dejó de responder: tiempo de supervisión agotado (0x08)"
-        19 -> "el coche cerró la conexión (0x13)"
+        REMOTE_USER_TERMINATED -> "el coche cerró la conexión (0x13)"
         22 -> "el teléfono cerró la conexión (0x16)"
         34 -> "el coche no respondió a un procedimiento del enlace, a menudo el cifrado (0x22)"
         61 -> "fallo de cifrado: las claves del vínculo no coinciden (0x3D)"

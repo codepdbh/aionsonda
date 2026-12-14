@@ -6,6 +6,8 @@
     <string name="sonda_frames_sent">Cuadros enviados: %1$d</string>
     <string name="sonda_connecting">Conectando con el coche</string>
     <string name="sonda_wait_connection">Espera mientras se establece la conexión.</string>
+    <string name="sonda_starting_aa">Iniciando Android Auto</string>
+    <string name="sonda_wait_first_aa_frame">El coche ya está conectado. Esperando el vídeo de Android Auto.</string>
     <string name="sonda_searching">Buscando tu coche</string>
     <string name="sonda_open_carlink">Abre CarLink en la pantalla del coche, con el coche estacionado.</string>
     <string name="sonda_testing_phone">Probando Android Auto en el teléfono</string>
@@ -13,6 +15,11 @@
     <string name="sonda_local_test">Prueba local en curso</string>
     <string name="sonda_local_only">La prueba se ejecuta en el teléfono.</string>
     <string name="sonda_connection_failed">No se pudo conectar</string>
+    <string name="sonda_ble_write_unconfirmed">Android no pudo confirmar el envío de los datos de conexión por Bluetooth.</string>
+    <string name="sonda_ble_remote_closed_after_write">Android confirmó la escritura por Bluetooth. El coche se desconectó antes de responder.</string>
+    <string name="sonda_ble_link_lost_after_write">El enlace Bluetooth se cortó tras la escritura. AionSonda estaba esperando la respuesta del coche.</string>
+    <string name="sonda_ble_server_info_timeout">El coche no respondió a tiempo tras confirmarse la escritura por Bluetooth.</string>
+    <string name="sonda_ble_exchange_failed">Falló el intercambio por Bluetooth. Exporta el diagnóstico para ver los detalles.</string>
     <string name="sonda_see_diagnostics">Consulta las opciones avanzadas y el diagnóstico.</string>
     <string name="sonda_setup_needed">Falta un paso</string>
     <string name="sonda_ready">Listo para conectar</string>

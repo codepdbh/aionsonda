@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.aionlink.bluetooth.BluetoothDiscovery
 import org.aionlink.bluetooth.GattInspector
 import org.aionlink.bluetooth.BleNegotiator
+import org.aionlink.bluetooth.BootstrapStage
+import org.aionlink.bluetooth.ClientInfoFailure
 import org.aionlink.iccoa.ClientInfo
 import org.aionlink.iccoa.AddressDisclosure
 import org.aionlink.iccoa.NormalLinkReadiness
@@ -261,7 +263,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     }
     fun consumeExport() = exportCapture.consume()
     fun scan(iccoaOnly: Boolean = true) {
-        clearAutoAuth("AUTH automático cancelado por nueva búsqueda"); cancelPrepared(); gatt.cancel(); bootstrap.cancel("Nueva b\u00fasqueda"); network.stop("Nueva b\u00fasqueda")
+        clearAutoAuth("AUTH automático cancelado por nueva búsqueda"); cancelPrepared(); gatt.cancel(); bootstrap.reset(); network.stop("Nueva b\u00fasqueda")
         discovery.stop()
         beginDiagnosticAttempt(if (iccoaOnly) "ICCOA search / Búsqueda ICCOA" else "General Bluetooth search / Búsqueda Bluetooth general")
         session.startDiscovery(); event("Modo: ${if (iccoaOnly) "ICCOA FCFB" else "general Classic/BLE"}"); event("Descubrimiento Bluetooth solicitado por el usuario")
@@ -381,7 +383,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             val band24 = ClientInfoVariant.band24(getApplication(), lastCarKey)
             val supports5Ghz = request.local.supports5Ghz && !band24
             val hello = ClientInfo(id, Build.MODEL, pin, request.local.platformAddress, supports5Ghz, consentToAnonymized)
-            event("Variante ClientInfo: banda=${if (supports5Ghz) "5 GHz admitido" else "solo 2,4 GHz"}${if (band24) " (variante tras rechazo del coche)" else ""}")
+            event("Variante ClientInfo: banda=${if (supports5Ghz) "5 GHz admitido" else "solo 2,4 GHz"}${if (band24) " (variante tras cierre BLE)" else ""}")
             mutableConnectionNotice.value = "Intentando ClientInfo normal; espera confirmaci\u00f3n de escritura"
             event("Identidad local=$disclosure; consentimiento experimental=$consentToAnonymized; sin valor de direcci\u00f3n")
             event("PIN entregado al intercambio normal; valor omitido, env\u00edo todav\u00eda sin confirmar")
@@ -461,7 +463,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         appendLine("Resultado GATT no equivale a sesión ICCOA; enlace de inspección se cierra al terminar.")
         val negotiation = bootstrap.state.value
         appendLine("Intercambio BLE: ${negotiation.stage}; MTU=${negotiation.mtu}; enviados=${negotiation.bytesSent}; recibidos=${negotiation.bytesReceived}")
-        appendLine("Intercambio modo=${negotiation.mode}; escritura confirmada=${negotiation.writeConfirmed}")
+        appendLine("Intercambio modo=${negotiation.mode}; escritura confirmada=${negotiation.writeConfirmed}; fallo ClientInfo=${negotiation.clientInfoFailure ?: "ninguno"}")
         appendLine("Intercambio detalle=${negotiation.message}")
         appendLine("Preparaci\u00f3n: ${mutableConnectionNotice.value}")
         appendLine("Red: ${network.state.value.stage}; modo=${network.state.value.mode}; ${network.state.value.message}")
@@ -512,19 +514,22 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         savings.restorePending()
         viewModelScope.launch { bootstrap.state.collect {
             event("Intercambio BLE: ${it.stage}; ${it.message}")
-            if (it.carRejected && bootstrap.state.value == it) lastCarKey?.let { key ->
-                val notice = if (lastDirected) DIRECTED_ADVICE else {
-                    val next = ClientInfoVariant.rejected(getApplication(), key)
-                    "El coche rechazó la conexión al recibir los datos. El próximo intento usará " +
-                        (if (next) "la banda de 2,4 GHz" else "la banda normal") +
-                        ". Escribe el código que muestre el coche en ese momento: cambia en cada intento"
+            if (bootstrap.state.value == it && it.stage == BootstrapStage.ERROR) {
+                mutableConnectionNotice.value = it.message
+                if (it.clientInfoFailure == ClientInfoFailure.REMOTE_CLOSED_AFTER_WRITE) lastCarKey?.let { key ->
+                    if (lastDirected) {
+                        mutableConnectionNotice.value = DIRECTED_ADVICE
+                        event(DIRECTED_ADVICE)
+                    } else {
+                        val next = ClientInfoVariant.alternateAfterRemoteClose(getApplication(), key)
+                        event("Variante para el próximo intento manual: ${if (next) "solo 2,4 GHz" else "banda normal"}")
+                    }
                 }
-                mutableConnectionNotice.value = notice; event(notice)
             }
-            if (it.stage == org.aionlink.bluetooth.BootstrapStage.SERVER_RECEIVED) lastCarKey?.let { key ->
-                event("El coche aceptó ClientInfo con la variante ${if (ClientInfoVariant.band24(getApplication(), key)) "2,4 GHz" else "normal"}; se conserva")
+            if (it.stage == BootstrapStage.SERVER_RECEIVED && it.writeConfirmed) lastCarKey?.let { key ->
+                event("ServerInfo recibido con la variante ${if (ClientInfoVariant.band24(getApplication(), key)) "2,4 GHz" else "normal"}; se conserva")
             }
-            if (it.stage in setOf(org.aionlink.bluetooth.BootstrapStage.ERROR, org.aionlink.bluetooth.BootstrapStage.CANCELLED) && bootstrap.state.value == it) {
+            if (it.stage in setOf(BootstrapStage.ERROR, BootstrapStage.CANCELLED) && bootstrap.state.value == it) {
                 clearAutoAuth("AUTH automático cancelado por fin de intercambio BLE")
                 if (network.state.value.stage == NetworkStage.READY) network.stop()
             }
@@ -739,11 +744,22 @@ class MainActivity : ComponentActivity() {
     val status = when {
         streaming -> HomeStatus(stringResource(if (carMode && externalHeadunit) R.string.sonda_aa_live else R.string.sonda_projecting),
             stringResource(R.string.sonda_frames_sent, videoStream.accessUnits), HomeTone.LIVE)
+        videoStream.stage == "STARTING" && carMode && externalHeadunit ->
+            HomeStatus(stringResource(R.string.sonda_starting_aa), stringResource(R.string.sonda_wait_first_aa_frame), HomeTone.BUSY)
         connecting -> HomeStatus(stringResource(R.string.sonda_connecting), stringResource(R.string.sonda_wait_connection), HomeTone.BUSY)
         scanning -> HomeStatus(stringResource(R.string.sonda_searching), stringResource(R.string.sonda_open_carlink), HomeTone.BUSY)
         headunitPreview && !aaVerified -> HomeStatus(stringResource(R.string.sonda_testing_phone),
             stringResource(R.string.sonda_testing_permissions), HomeTone.BUSY)
         probeRunning || headunitPreview -> HomeStatus(stringResource(R.string.sonda_local_test), stringResource(R.string.sonda_local_only), HomeTone.BUSY)
+        negotiation.stage == BootstrapStage.ERROR -> HomeStatus(stringResource(R.string.sonda_connection_failed),
+            if (connectionNotice == DIRECTED_ADVICE) stringResource(R.string.sonda_car_waits_for_other_phone)
+            else when (negotiation.clientInfoFailure) {
+                ClientInfoFailure.WRITE_UNCONFIRMED -> stringResource(R.string.sonda_ble_write_unconfirmed)
+                ClientInfoFailure.REMOTE_CLOSED_AFTER_WRITE -> stringResource(R.string.sonda_ble_remote_closed_after_write)
+                ClientInfoFailure.LINK_LOST_AFTER_WRITE -> stringResource(R.string.sonda_ble_link_lost_after_write)
+                ClientInfoFailure.SERVER_INFO_TIMEOUT -> stringResource(R.string.sonda_ble_server_info_timeout)
+                null -> stringResource(R.string.sonda_ble_exchange_failed)
+            }, HomeTone.PROBLEM)
         state in setOf(ConnectionState.TIMEOUT, ConnectionState.AUTHENTICATION_FAILED, ConnectionState.TRANSPORT_ERROR,
             ConnectionState.PERMISSION_DENIED, ConnectionState.PROTOCOL_UNSUPPORTED) ->
             HomeStatus(stringResource(R.string.sonda_connection_failed), when {

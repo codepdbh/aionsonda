@@ -16,8 +16,7 @@ enum class BootstrapStage { IDLE, CONNECTING, MTU, SERVICES, SUBSCRIBING, WRITIN
 data class BootstrapStatus(val stage: BootstrapStage = BootstrapStage.IDLE, val mtu: Int = 23,
                            val bytesSent: Int = 0, val bytesReceived: Int = 0, val message: String = "Sin intercambio",
                            val mode: String = "NONE", val writeConfirmed: Boolean = false,
-                           /** The car took ClientInfo (or was taking it) and hung up without answering. */
-                           val carRejected: Boolean = false) {
+                           val clientInfoFailure: ClientInfoFailure? = null) {
     val busy get() = stage in setOf(BootstrapStage.CONNECTING, BootstrapStage.MTU, BootstrapStage.SERVICES,
         BootstrapStage.SUBSCRIBING, BootstrapStage.WRITING, BootstrapStage.WAITING_SERVER, BootstrapStage.READING_SERVER)
 }
@@ -112,25 +111,24 @@ class BleNegotiator(context: Context) {
             catch (_: IllegalArgumentException) { fail("Parámetros BLE no admitidos; datos omitidos") }
             catch (_: IllegalStateException) { fail("Bluetooth no disponible") }
         } }
+        stepAt = SystemClock.elapsedRealtime()
         val callback = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) = dispatch(gatt) {
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    val stalled = bondedAtStart && mutable.value.stage in setOf(BootstrapStage.SUBSCRIBING, BootstrapStage.WRITING)
-                    val advice = when {
-                        BleLinkFacts.bondMismatch(status) || stalled -> "${bondedAdvice()}${BleLinkFacts.oemAdvice(oemInstalled())}"
-                        // The car got ClientInfo and hung up before any reply: it refused something in it.
-                        mutable.value.writeConfirmed && mutable.value.stage == BootstrapStage.WAITING_SERVER ->
-                            ". El coche recibió ClientInfo y cerró sin responder. Revisa que el código escrito sea el que muestra el coche en ese momento"
-                        else -> ""
+                val current = mutable.value
+                if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    val failure = when (current.stage) {
+                        BootstrapStage.WRITING, BootstrapStage.WAITING_SERVER ->
+                            BleLinkFacts.clientInfoDisconnect(status, current.writeConfirmed)
+                        else -> null
                     }
-                    val rejected = mutable.value.writeConfirmed && mutable.value.stage == BootstrapStage.WAITING_SERVER
-                    fail("Enlace BLE cerrado tras ${elapsed()} ms en ${mutable.value.stage}: ${BleLinkFacts.disconnectReason(status)}; estado Android=$newState; escritura confirmada=${mutable.value.writeConfirmed}$advice", rejected)
-                }
-                else if (newState == BluetoothProfile.STATE_CONNECTED && mutable.value.stage == BootstrapStage.CONNECTING) {
+                    val advice = if (BleLinkFacts.bondMismatch(status)) "${bondedAdvice()}${BleLinkFacts.oemAdvice(oemInstalled())}" else ""
+                    fail("Enlace BLE cerrado en ${current.stage}; ${elapsed()} ms desde el último paso medido; " +
+                        "${BleLinkFacts.disconnectReason(status)}; estado Android=$newState; escritura confirmada=${current.writeConfirmed}$advice", failure)
+                } else if (newState == BluetoothProfile.STATE_CONNECTED && current.stage == BootstrapStage.CONNECTING) {
                     stepAt = SystemClock.elapsedRealtime()
                     update(BootstrapStage.MTU, "Negociando tamaño GATT")
                     if (!gatt.requestMtu(512)) discover(gatt, fresh)
-                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) fail("El receptor cerró BLE durante el intercambio")
+                }
             }
             override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) = dispatch(gatt) {
                 if (mutable.value.stage == BootstrapStage.MTU) {
@@ -209,12 +207,15 @@ class BleNegotiator(context: Context) {
             override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) = dispatch(gatt) {
                 if (mutable.value.stage != BootstrapStage.WRITING || characteristic.uuid != client?.uuid) return@dispatch
                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                    fail("ClientInfo no fue confirmado ($status); el coche cortó mientras lo recibía", rejected = true)
+                    fail("Escritura ClientInfo sin confirmación GATT; código Android=$status; ${elapsed()} ms desde la solicitud",
+                        ClientInfoFailure.WRITE_UNCONFIRMED)
                     return@dispatch
                 }
+                val writeElapsed = elapsed()
+                stepAt = SystemClock.elapsedRealtime()
                 mutable.value = mutable.value.copy(writeConfirmed = true)
                 payload?.fill(0); payload = null
-                update(BootstrapStage.WAITING_SERVER, "ClientInfo confirmado; esperando respuesta del receptor")
+                update(BootstrapStage.WAITING_SERVER, "Android confirmó la escritura ClientInfo en $writeElapsed ms; esperando ServerInfo")
                 delivery.acknowledge()?.let { accept(it) }
             }
             override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
@@ -274,8 +275,14 @@ class BleNegotiator(context: Context) {
         val limit = if (localSubscribeOnly) 42_000L else 30_000L
         timeout = Runnable {
             if (ticket != generation) return@Runnable
-            val advice = if (bondedAtStart) ". El coche nunca respondió en un enlace vinculado${bondedAdvice()}" else ""
-            fail("Intercambio BLE agotó ${limit / 1000} segundos en ${mutable.value.stage}; no prueba rechazo de autenticación$advice${BleLinkFacts.oemAdvice(oemInstalled())}")
+            val stage = mutable.value.stage
+            val failure = when (stage) {
+                BootstrapStage.WRITING -> ClientInfoFailure.WRITE_UNCONFIRMED
+                BootstrapStage.WAITING_SERVER -> ClientInfoFailure.SERVER_INFO_TIMEOUT
+                else -> null
+            }
+            val advice = if (bondedAtStart && failure == null) bondedAdvice() else ""
+            fail("Intercambio BLE agotó ${limit / 1000} segundos en $stage$advice${BleLinkFacts.oemAdvice(oemInstalled())}", failure)
         }.also { handler.postDelayed(it, limit) }
         try {
             active = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
@@ -315,6 +322,7 @@ class BleNegotiator(context: Context) {
     private fun write(gatt: BluetoothGatt) {
         val tx = client ?: return fail("ClientInfo no disponible")
         val bytes = payload ?: return fail("Mensaje inicial no disponible")
+        stepAt = SystemClock.elapsedRealtime()
         update(BootstrapStage.WRITING, "Enviando ClientInfo propio")
         mutable.value = mutable.value.copy(bytesSent = bytes.size)
         val type = if (tx.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0 &&
@@ -332,7 +340,7 @@ class BleNegotiator(context: Context) {
             tx.value = bytes
             @Suppress("DEPRECATION") gatt.writeCharacteristic(tx)
         }
-        if (!ok) fail("Android no aceptó la escritura ClientInfo")
+        if (!ok) fail("Android no inició la escritura ClientInfo", ClientInfoFailure.WRITE_UNCONFIRMED)
     }
     /**
      * Android's own pairing of the receiver (bonding). Some receivers (seen on an AION UT) only answer GATT writes on an
@@ -443,9 +451,12 @@ class BleNegotiator(context: Context) {
         update(BootstrapStage.SERVER_RECEIVED, "ServerInfo de red recibido; modo=${info.mode}; puerto=${info.portStatus}; rango=${info.portRange}. BLE cerrado; autenticación ICCOA pendiente")
         next?.invoke(info)
     }
-    private fun update(stage: BootstrapStage, message: String) { mutable.value = mutable.value.copy(stage = stage, message = message, carRejected = false) }
-    private fun fail(message: String, rejected: Boolean = false) {
-        cleanup(); mutable.value = mutable.value.copy(stage = BootstrapStage.ERROR, message = message, carRejected = rejected)
+    private fun update(stage: BootstrapStage, message: String) {
+        mutable.value = mutable.value.copy(stage = stage, message = message, clientInfoFailure = null)
+    }
+    private fun fail(message: String, failure: ClientInfoFailure? = null) {
+        cleanup()
+        mutable.value = mutable.value.copy(stage = BootstrapStage.ERROR, message = message, clientInfoFailure = failure)
     }
     fun reset() {
         cancel("Nuevo intento")
