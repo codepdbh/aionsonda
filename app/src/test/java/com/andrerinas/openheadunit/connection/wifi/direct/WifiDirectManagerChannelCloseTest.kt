@@ -103,7 +103,7 @@ class WifiDirectManagerChannelCloseTest {
     }
 
     @Test
-    @Config(sdk = [28, 30])
+    @Config(sdk = [29, 30])
     fun `a group info answer after stop neither throws nor asks the framework`() {
         val f = Fixture()
         f.owner.onConnectionInfoAvailable(groupFormedInfo())

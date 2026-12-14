@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [29])
 // No TLS here. Robolectric's Conscrypt provider is process-wide and breaks later plain-JVM TLS tests.
 @ConscryptMode(ConscryptMode.Mode.OFF)
 class P2pPersistentGroupPurgeTest {
