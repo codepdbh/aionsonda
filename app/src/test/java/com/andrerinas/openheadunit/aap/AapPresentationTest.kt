@@ -176,6 +176,7 @@ class AapPresentationTest {
     @Test fun emptyStopSnapshotUsesExistingBroadcastClearValues() {
         val context = mock<Context>()
         whenever(context.applicationContext).thenReturn(context)
+        whenever(context.packageName).thenReturn("codepdbh.aionsonda.unit")
         whenever(context.getString(com.andrerinas.openheadunit.R.string.nav_action_unknown)).thenReturn("Unknown")
         var arguments: List<*>? = null
         mockConstruction(com.andrerinas.openheadunit.contract.NavigationUpdateIntent::class.java) { _, construction ->
@@ -186,7 +187,7 @@ class AapPresentationTest {
             // empty roads, UNKNOWN nextEventType, and absent distance/time/turn/destination data.
             assertEquals(listOf(null, null, "", 0, "Unknown", null, null, null, null, null, null, "", ""), arguments)
             verify(context).sendBroadcast(intents.constructed().single(),
-                com.andrerinas.openheadunit.contract.NavigationUpdateIntent.BROADCAST_PERMISSION)
+                "codepdbh.aionsonda.unit.permission.NAVIGATION_UPDATE")
         }
     }
 
