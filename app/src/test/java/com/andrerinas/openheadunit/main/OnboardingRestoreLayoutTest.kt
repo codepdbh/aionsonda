@@ -6,6 +6,7 @@ import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
+import com.andrerinas.openheadunit.BuildConfig
 import com.andrerinas.openheadunit.R
 import com.google.android.material.button.MaterialButton
 import org.junit.Assert.*
@@ -21,7 +22,7 @@ import org.xmlpull.v1.XmlPullParser
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = Application::class, sdk = [29], qualifiers = "ru-w320dp-h480dp-mdpi")
 class OnboardingRestoreLayoutTest {
-    @Test fun `restore and later are adjacent readable actions on a narrow Russian screen`() {
+    @Test fun `restore and later are adjacent readable actions on a narrow screen`() {
         val context = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.AppTheme)
         val footer = context.resources.getLayout(R.layout.activity_onboarding).use { parser ->
             while (parser.eventType != XmlPullParser.END_DOCUMENT) {
@@ -42,7 +43,11 @@ class OnboardingRestoreLayoutTest {
         assertSame(skip.parent, restore.parent)
         assertEquals((skip.top + skip.bottom) / 2f, (restore.top + restore.bottom) / 2f, 1f)
         assertTrue(skip.right <= restore.left)
-        assertEquals("Восстановить настройки из бэкапа", restore.text.toString())
+        val expectedLabel = when (BuildConfig.FLAVOR) {
+            "sonda", "lite" -> "Restore settings from backup"
+            else -> "Восстановить настройки из бэкапа"
+        }
+        assertEquals(expectedLabel, restore.text.toString())
         assertTrue(restore.layout.lineCount > 1)
         for (button in listOf(skip, restore)) {
             assertTrue(button.measuredHeight >= 48)
