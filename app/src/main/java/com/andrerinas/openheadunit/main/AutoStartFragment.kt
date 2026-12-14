@@ -1,7 +1,6 @@
 package com.andrerinas.openheadunit.main
 
 import android.app.AlertDialog
-import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +21,8 @@ import com.andrerinas.openheadunit.App
 import com.andrerinas.openheadunit.R
 import com.andrerinas.openheadunit.main.settings.SettingItem
 import com.andrerinas.openheadunit.main.settings.SettingsAdapter
+import com.andrerinas.openheadunit.main.settings.confirmRemoveScreenOffGrant
+import com.andrerinas.openheadunit.main.settings.requestScreenOffGrant
 import com.andrerinas.openheadunit.aap.AapService
 import com.andrerinas.openheadunit.app.BtAutoDisconnectPolicy
 import com.andrerinas.openheadunit.app.ExternalPowerDisconnectPolicy
@@ -45,6 +46,7 @@ class AutoStartFragment : Fragment() {
     private var saveButton: MaterialButton? = null
 
     private var pendingAutoStartOnBoot: Boolean? = null
+    private var pendingAutoStartOnBootInBackground: Boolean? = null
     private var pendingAutoStartOnScreenOn: Boolean? = null
     private var pendingUsbConnectOnPlugIn: Boolean? = null
     private var pendingAutoStartOnUsb: Boolean? = null
@@ -93,6 +95,7 @@ class AutoStartFragment : Fragment() {
         settings = App.provide(requireContext()).settings
 
         pendingAutoStartOnBoot = settings.autoStartOnBoot
+        pendingAutoStartOnBootInBackground = settings.autoStartOnBootInBackground
         pendingAutoStartOnScreenOn = settings.autoStartOnScreenOn
         pendingUsbConnectOnPlugIn = settings.usbConnectOnPlugIn
         pendingAutoStartOnUsb = settings.autoStartOnUsb
@@ -176,6 +179,9 @@ class AutoStartFragment : Fragment() {
         pendingAutoStartOnBoot?.let {
             if (it != settings.autoStartOnBoot) settings.autoStartOnBoot = it
             Settings.syncAutoStartOnBootToDeviceStorage(requireContext(), it)
+        }
+        pendingAutoStartOnBootInBackground?.let {
+            if (it != settings.autoStartOnBootInBackground) settings.autoStartOnBootInBackground = it
         }
         pendingAutoStartOnScreenOn?.let {
             if (it != settings.autoStartOnScreenOn) settings.autoStartOnScreenOn = it
@@ -279,6 +285,7 @@ class AutoStartFragment : Fragment() {
 
     private fun checkChanges() {
         hasChanges = pendingAutoStartOnBoot != settings.autoStartOnBoot ||
+                pendingAutoStartOnBootInBackground != settings.autoStartOnBootInBackground ||
                 pendingAutoStartOnScreenOn != settings.autoStartOnScreenOn ||
                 pendingUsbConnectOnPlugIn != settings.usbConnectOnPlugIn ||
                 pendingAutoStartOnUsb != settings.autoStartOnUsb ||
@@ -327,6 +334,20 @@ class AutoStartFragment : Fragment() {
                     updateSettingsList()
                 }
             ))
+
+            if (pendingAutoStartOnBoot == true) {
+                items.add(SettingItem.ToggleSettingEntry(
+                    stableId = "autoStartOnBootInBackground",
+                    nameResId = R.string.auto_start_on_boot_background_label,
+                    descriptionResId = R.string.auto_start_on_boot_background_summary,
+                    helpResId = R.string.auto_start_on_boot_background_description,
+                    isChecked = pendingAutoStartOnBootInBackground == true,
+                    onCheckedChanged = { isChecked ->
+                        pendingAutoStartOnBootInBackground = isChecked
+                        checkChanges()
+                    }
+                ))
+            }
         }
 
         items.add(SettingItem.ToggleSettingEntry(
@@ -487,7 +508,10 @@ class AutoStartFragment : Fragment() {
                     stableId = "externalPowerScreenGrant",
                     nameResId = R.string.external_power_grant_label,
                     value = getString(if (granted) R.string.external_power_grant_allowed else R.string.external_power_grant_missing),
-                    onClick = { if (granted) confirmRemoveScreenGrant() else requestScreenGrant() }
+                    onClick = {
+                        if (granted) confirmRemoveScreenOffGrant(this@AutoStartFragment, "AutoStartFragment") { updateSettingsList() }
+                        else requestScreenOffGrant(requireContext(), "AutoStartFragment")
+                    }
                 ))
                 items.add(SettingItem.InfoBanner(
                     stableId = "externalPowerScreenGrantHint",
@@ -685,35 +709,6 @@ class AutoStartFragment : Fragment() {
         )
         dialog.show()
         input.requestFocus()
-    }
-
-    private fun requestScreenGrant() {
-        val intent = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-            putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, ScreenPower.adminComponent(requireContext()))
-            putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, getString(R.string.external_power_grant_explanation))
-        }
-        try {
-            startActivity(intent)
-        } catch (e: Exception) {
-            AppLog.w("AutoStartFragment: device admin prompt unavailable: ${e.message}")
-        }
-    }
-
-    private fun confirmRemoveScreenGrant() {
-        MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-            .setTitle(R.string.external_power_grant_label)
-            .setMessage(R.string.external_power_grant_remove_message)
-            .setPositiveButton(R.string.external_power_grant_remove) { _, _ ->
-                try {
-                    val dpm = requireContext().getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
-                    dpm.removeActiveAdmin(ScreenPower.adminComponent(requireContext()))
-                } catch (e: Exception) {
-                    AppLog.w("AutoStartFragment: could not remove the device admin: ${e.message}")
-                }
-                updateSettingsList()
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
     }
 
     private fun showBluetoothPermissionDeniedDialog() {

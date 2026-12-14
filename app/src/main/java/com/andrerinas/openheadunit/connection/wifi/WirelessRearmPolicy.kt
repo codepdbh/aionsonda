@@ -2,6 +2,7 @@ package com.andrerinas.openheadunit.connection.wifi
 
 import com.andrerinas.openheadunit.connection.wifi.modes.helper.HelperStrategy
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.NativeStrategy
+import com.andrerinas.openheadunit.utils.Settings
 
 /**
  * Whether a settings change has to re-arm the wireless launcher.
@@ -21,6 +22,8 @@ object WirelessRearmPolicy {
         val wifiConnectionMode: WifiLauncherMode,
         val helperConnectionStrategy: HelperStrategy,
         val nativeApStrategy: NativeStrategy,
+        /** Which hotspot the Native Hotspot transport runs on, fixed when its launcher is built. */
+        val useSystemHotspot: Boolean,
         val bluetoothManagerServiceName: String,
         /** Whether WiFi is one of the chosen connection modes; unchecking it stops the stack. */
         val wirelessSelected: Boolean,
@@ -37,7 +40,28 @@ object WirelessRearmPolicy {
         /** Read once by the Helper launcher, and once per listener start. */
         val autoEnableHotspot: Boolean,
         val insecureAaRfcommListener: Boolean,
+        /** Changing radio startup must cancel an old wait and apply to the current launcher. */
+        val nativeAaEnableBluetooth: Boolean = false,
     )
 
     fun requiresRearm(before: Config, after: Config): Boolean = before != after
+
+    fun capture(settings: Settings, esp32Relay: Boolean): Config = Config(
+        wifiConnectionMode = settings.wifiConnectionMode,
+        helperConnectionStrategy = settings.helperConnectionStrategy,
+        nativeApStrategy = settings.nativeApStrategy,
+        useSystemHotspot = settings.useSystemHotspot,
+        bluetoothManagerServiceName = settings.bluetoothManagerServiceName,
+        wirelessSelected = settings.showsWifi(),
+        wifiDirectBand = settings.wifiDirectBand,
+        fiveGhzChannel = settings.fiveGhzChannel,
+        externalBtZbtTransport = settings.externalBtZbtTransport,
+        externalBtBlinkTransport = settings.externalBtBlinkTransport,
+        externalBtZjSocketTransport = settings.externalBtZjSocketTransport,
+        nativeAaIgnoreExternalBt = settings.nativeAaIgnoreExternalBt,
+        nativeAaEnableBluetooth = settings.nativeAaEnableBluetooth,
+        esp32Relay = esp32Relay,
+        autoEnableHotspot = settings.autoEnableHotspot,
+        insecureAaRfcommListener = settings.insecureAaRfcommListener
+    )
 }

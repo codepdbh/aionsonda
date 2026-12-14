@@ -15,6 +15,7 @@ import com.andrerinas.openheadunit.App
 import com.andrerinas.openheadunit.aap.protocol.messages.TouchEvent
 import com.andrerinas.openheadunit.connection.CommManager
 import com.andrerinas.openheadunit.decoder.audio.AionLinkAudioSink
+import com.andrerinas.openheadunit.decoder.video.VideoSurfaceKind
 import com.andrerinas.openheadunit.decoder.video.WarmRelaunchKeyframePolicy
 import com.andrerinas.openheadunit.utils.AppLog
 import com.andrerinas.openheadunit.utils.HeadUnitScreenConfig
@@ -99,7 +100,7 @@ class AionLinkSurfaceService : Service() {
                         token.linkToDeath(watcher, 0)
                         cancelIdleStop()
                         owner = token; death = watcher; surface = next
-                        App.provide(this).videoDecoder.setSurface(next)
+                        App.provide(this).videoDecoder.setSurface(next, VideoSurfaceKind.TEXTURE_CONSUMER)
                         active = true
                         // Optional: the client's pipe for decoded PCM, so sound reaches the car instead of the phone.
                         audioPipe?.let { AionLinkAudioSink.attach(it) }
