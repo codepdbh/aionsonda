@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 import org.mockito.Mockito.*
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [29])
 class SettingsBackupManagerTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
     private val prefs get() = context.getSharedPreferences(Settings.PREFS_NAME, Context.MODE_PRIVATE)

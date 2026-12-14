@@ -19,7 +19,7 @@ import org.xmlpull.v1.XmlPullParser
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(application = Application::class, sdk = [28], qualifiers = "ru-w320dp-h480dp-mdpi")
+@Config(application = Application::class, sdk = [29], qualifiers = "ru-w320dp-h480dp-mdpi")
 class OnboardingRestoreLayoutTest {
     @Test fun `restore and later are adjacent readable actions on a narrow Russian screen`() {
         val context = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.AppTheme)

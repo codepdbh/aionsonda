@@ -14,7 +14,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [29])
 class SettingsRestoreHandlerTest {
     private val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
         val broadcasts = mutableListOf<Intent>()

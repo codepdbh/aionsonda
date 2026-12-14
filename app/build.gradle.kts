@@ -146,7 +146,7 @@ android {
             dimension = "distribution"
             applicationId = "codepdbh.aionsonda.unit"
             manifestPlaceholders["permissionPrefix"] = "codepdbh.aionsonda.unit"
-            // Own version line; the receiver code inside is Open Headunit 4.0.0-beta2 (Lite) at the fork's commit.
+            // Own version line; the integrated receiver is based on Open Headunit 4.2.0.
             versionCode = 12
             versionName = "1.0.0-alpha12"
             minSdk = 29 // AionLink's modules

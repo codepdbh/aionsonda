@@ -19,7 +19,7 @@ import org.robolectric.annotation.ConscryptMode
 
 /** Drives the real stop entries: a stop that skips the provider leaks the hotspot reservation. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [29])
 @ConscryptMode(ConscryptMode.Mode.OFF)
 class WifiLauncherNativeStopTest {
 

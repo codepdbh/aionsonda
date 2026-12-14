@@ -61,7 +61,7 @@
         android:required="false" />
 
     <permission
-        android:name="${permissionPrefix}.permission.NAVIGATION_UPDATE"
+        android:name="${applicationId}.permission.NAVIGATION_UPDATE"
         android:protectionLevel="signature" />
 
     <permission

@@ -9,7 +9,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [29])
 class AudioTrackPcmOutputTest {
     @Test fun `ordinary pause flush resets positions without reporting a device replacement`() {
         val output = AudioTrackPcmOutput(AudioManager.STREAM_MUSIC, attachHwDsp = false)

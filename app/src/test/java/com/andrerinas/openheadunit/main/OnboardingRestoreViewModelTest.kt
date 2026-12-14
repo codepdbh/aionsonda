@@ -28,7 +28,7 @@ import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [29])
 class OnboardingRestoreViewModelTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
     private val store = ViewModelStore()
