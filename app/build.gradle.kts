@@ -348,6 +348,8 @@ dependencies {
     testImplementation("org.mockito:mockito-core:5.14.2")
     // Runs the parts that need real Android classes (theme attributes, drawables) on the JVM.
     testImplementation("org.robolectric:robolectric:4.16")
+    // The shared CarPlay loopback fixtures directly use the desktop provider in Sonda too.
+    testImplementation("org.conscrypt:conscrypt-openjdk-uber:2.5.2")
 
     implementation(project(":contract"))
     "sondaImplementation"(project(":aionlink"))
